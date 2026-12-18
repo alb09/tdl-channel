@@ -1,0 +1,330 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gotd/td/telegram/query/messages"
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+	"golang.org/x/sync/errgroup"
+)
+
+const findParallel = 3 // channels searched at once; more only invites flood waits
+
+// found is one search result.
+type found struct {
+	p       post
+	chID    int64
+	chTitle string
+	chUser  string
+}
+
+// link opens the message in Telegram and works with `tdl dl -u`.
+func (r found) link() string {
+	if r.chUser != "" {
+		return fmt.Sprintf("https://t.me/%s/%d", r.chUser, r.p.id)
+	}
+	return fmt.Sprintf("https://t.me/c/%d/%d", r.chID, r.p.id)
+}
+
+// find searches messages in many channels at once: the ones named in, or
+// all channels you are in. Telegram does the text, date and media-type
+// filtering on its servers; each result is then checked against the exact types.
+func find(ctx context.Context, api *tg.Client, words []string, in []string, f filters, limit int) error {
+	q := strings.Join(words, " ")
+	keep := func(p post) bool {
+		if !f.inRange(p.date) || !f.wanted(unit{p}) || p.views < f.minViews {
+			return false
+		}
+		return f.match == nil || f.match.MatchString(p.text+"\n"+p.name)
+	}
+	r := &results{seen: map[[2]int64]bool{}}
+
+	var err error
+	switch {
+	case len(in) == 0 && q != "":
+		err = findGlobal(ctx, api, q, f, limit, keep, r)
+		if tgerr.Is(err, "SEARCH_QUERY_EMPTY", "QUERY_EMPTY") {
+			err = findInMine(ctx, api, q, f, limit, keep, r)
+		}
+	case len(in) == 0:
+		// global search needs words; without them search channel by channel
+		err = findInMine(ctx, api, q, f, limit, keep, r)
+	default:
+		var chans []*tg.Channel
+		for _, ref := range in {
+			ch, rerr := resolveChannel(ctx, api, ref)
+			if rerr != nil {
+				return rerr
+			}
+			chans = append(chans, ch)
+		}
+		err = findIn(ctx, api, chans, q, f, limit, keep, r)
+	}
+	if err != nil {
+		return err
+	}
+
+	list := r.list
+	sortFound(list, f.sort)
+	if len(list) == 0 {
+		logf("nothing found")
+		return nil
+	}
+	shown := list
+	if len(shown) > limit {
+		shown = shown[:limit]
+	}
+	fmt.Printf("%-10s  %-22s  %-12s  %6s  %-40s  %s\n", "DATE", "CHANNEL", "TYPE", "SIZE", "NAME / TEXT", "LINK")
+	for _, x := range shown {
+		fmt.Printf("%-10s  %-22s  %-12s  %6s  %-40s  %s\n",
+			time.Unix(x.p.date, 0).Local().Format(time.DateOnly), clip(x.chTitle, 22), typeLabel(x.p),
+			humanBytes(x.p.size), clip(label(x.p), 40), x.link())
+	}
+	if more := len(list) - len(shown); more > 0 {
+		fmt.Printf("... and %d more; narrow the search or raise --limit\n", more)
+	}
+	fmt.Println("download one with: tdl dl -u LINK")
+	return nil
+}
+
+// results collects matches from parallel searches, once each.
+type results struct {
+	mu   sync.Mutex
+	seen map[[2]int64]bool
+	list []found
+}
+
+func (r *results) add(x found) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := [2]int64{x.chID, int64(x.p.id)}
+	if !r.seen[k] {
+		r.seen[k] = true
+		r.list = append(r.list, x)
+	}
+}
+
+func findGlobal(ctx context.Context, api *tg.Client, q string, f filters, limit int, keep func(post) bool, r *results) error {
+	minDate, maxDate := f.dateRange()
+	for _, name := range serverFilters(f.only) {
+		b := messages.NewQueryBuilder(api).SearchGlobal().BroadcastsOnly(true).Q(q).Filter(toFilter(name)).BatchSize(100)
+		if minDate > 0 {
+			b = b.MinDate(minDate)
+		}
+		if maxDate > 0 {
+			b = b.MaxDate(maxDate)
+		}
+		if err := collect(ctx, b.Iter(), nil, limit, keep, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func findInMine(ctx context.Context, api *tg.Client, q string, f filters, limit int, keep func(post) bool, r *results) error {
+	mine, err := myChannels(ctx, api, nil)
+	if err != nil {
+		return err
+	}
+	chans := make([]*tg.Channel, len(mine))
+	for i, h := range mine {
+		chans[i] = h.ch
+	}
+	return findIn(ctx, api, chans, q, f, limit, keep, r)
+}
+
+func findIn(ctx context.Context, api *tg.Client, chans []*tg.Channel, q string, f filters, limit int, keep func(post) bool, r *results) error {
+	minDate, maxDate := f.dateRange()
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(findParallel)
+	for _, ch := range chans {
+		for _, name := range serverFilters(f.only) {
+			g.Go(func() error {
+				b := messages.NewQueryBuilder(api).Search(ch.AsInputPeer()).Q(q).Filter(toFilter(name)).BatchSize(100)
+				if minDate > 0 {
+					b = b.MinDate(minDate)
+				}
+				if maxDate > 0 {
+					b = b.MaxDate(maxDate)
+				}
+				if err := collect(gctx, b.Iter(), ch, limit, keep, r); err != nil {
+					logf("skipped %q: %v", ch.Title, err) // one closed channel should not stop the rest
+				}
+				return nil
+			})
+		}
+	}
+	return g.Wait()
+}
+
+// collect reads one result stream, newest first, until limit matches. ch is
+// the channel searched, or nil for global results that name their own.
+func collect(ctx context.Context, iter *messages.Iterator, ch *tg.Channel, limit int, keep func(post) bool, r *results) error {
+	n := 0
+	for n < limit && iter.Next(ctx) {
+		elem := iter.Value()
+		msg, ok := elem.Msg.(*tg.Message)
+		if !ok {
+			continue
+		}
+		c := ch
+		if c == nil {
+			p, ok := elem.Peer.(*tg.InputPeerChannel)
+			if !ok {
+				continue
+			}
+			if c, ok = elem.Entities.Channel(p.ChannelID); !ok || !c.Broadcast {
+				continue
+			}
+		}
+		p := newPost(msg)
+		if !keep(p) {
+			continue
+		}
+		r.add(found{p: p, chID: c.ID, chTitle: c.Title, chUser: c.Username})
+		n++
+	}
+	return iter.Err()
+}
+
+func toFilter(name string) tg.MessagesFilterClass {
+	switch name {
+	case "photos":
+		return &tg.InputMessagesFilterPhotos{}
+	case "video":
+		return &tg.InputMessagesFilterVideo{}
+	case "music":
+		return &tg.InputMessagesFilterMusic{}
+	case "voice":
+		return &tg.InputMessagesFilterVoice{}
+	case "gif":
+		return &tg.InputMessagesFilterGif{}
+	case "round":
+		return &tg.InputMessagesFilterRoundVideo{}
+	case "document":
+		return &tg.InputMessagesFilterDocument{}
+	default:
+		return &tg.InputMessagesFilterEmpty{}
+	}
+}
+
+// serverFilters names the Telegram search filters that together contain
+// every post --only can match, so the server does most of the filtering.
+// Types that can also arrive as plain files add the document filter.
+func serverFilters(only []spec) []string {
+	need := map[string]bool{}
+	for _, sp := range only {
+		for _, a := range sp {
+			var names []string
+			switch {
+			case a.name[0] == '.', a.name == "document", a.name == "archive", a.name == "file":
+				names = []string{"document"}
+			case a.name == "photo":
+				names = []string{"photos"}
+			case a.name == "picture":
+				names = []string{"photos", "document"}
+			case a.name == "video":
+				names = []string{"video", "document"}
+			case a.name == "music":
+				names = []string{"music", "document"}
+			case a.name == "audio":
+				names = []string{"music", "voice", "document"}
+			case a.name == "voice", a.name == "gif", a.name == "round":
+				names = []string{a.name}
+			default: // text, sticker, poll, other, album, any
+				return []string{"empty"}
+			}
+			for _, n := range names {
+				need[n] = true
+			}
+		}
+	}
+	if len(need) == 0 {
+		return []string{"empty"}
+	}
+	var out []string
+	for n := range need {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// dateRange returns --since and --until as unix seconds for Telegram,
+// 0 when unset; --until includes its whole day.
+func (f filters) dateRange() (minDate, maxDate int) {
+	if !f.since.IsZero() {
+		minDate = int(f.since.Unix())
+	}
+	if !f.until.IsZero() {
+		maxDate = int(f.until.AddDate(0, 0, 1).Unix()) - 1
+	}
+	return minDate, maxDate
+}
+
+func sortFound(list []found, order string) {
+	key := func(x found) int64 {
+		switch order {
+		case "views":
+			return int64(x.p.views)
+		case "reactions":
+			return int64(x.p.reactions)
+		case "forwards":
+			return int64(x.p.forwards)
+		case "oldest":
+			return -x.p.date
+		default: // newest
+			return x.p.date
+		}
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if a, b := key(list[i]), key(list[j]); a != b {
+			return a > b
+		}
+		return list[i].p.date > list[j].p.date
+	})
+}
+
+func typeLabel(p post) string {
+	if p.ext != "" {
+		return p.kind + " ." + p.ext
+	}
+	return p.kind
+}
+
+// label is what a result shows: the file name or song, else the text.
+func label(p post) string {
+	if p.name != "" {
+		return p.name
+	}
+	return strings.Join(strings.Fields(p.text), " ")
+}
+
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
+func humanBytes(n int64) string {
+	switch {
+	case n <= 0:
+		return "-"
+	case n < 1<<10:
+		return fmt.Sprintf("%dB", n)
+	case n < 1<<20:
+		return trimZero(float64(n)/(1<<10)) + "K"
+	case n < 1<<30:
+		return trimZero(float64(n)/(1<<20)) + "M"
+	default:
+		return trimZero(float64(n)/(1<<30)) + "G"
+	}
+}

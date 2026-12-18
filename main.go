@@ -1,12 +1,14 @@
 // Command tdl-channel is a tdl extension for Telegram channels.
 //
 //	tdl channel search [WORDS...]
+//	tdl channel find [WORDS...] [--in CHANNELS] [filters] [--sort ORDER] [--limit N]
 //	tdl channel clone [--dry-run] [--title NAME] [filters] [--sort ORDER] SOURCE
 //
 // search finds channels by name among your chats and Telegram's public
 // directory, best match first, with their ids. clone copies a whole channel
 // into a new private channel owned by the logged-in account; SOURCE is a
-// numeric id, @name or t.me link. Filters pick posts by type, sequence
+// numeric id, @name or t.me link. find searches messages and files across
+// many channels at once, with the same filters. Filters pick posts by type, sequence
 // (--pattern), date, text and views; --sort sets the copy order.
 //
 // clone creates a private broadcast channel with the source's title, description
@@ -68,10 +70,13 @@ func main() {
 	until := pflag.String("until", "", "clone: only posts up to this day (YYYY-MM-DD)")
 	match := pflag.String("match", "", "clone: only posts whose text matches this regular expression (case-insensitive)")
 	minViews := pflag.Int("min-views", 0, "clone: only posts with at least this many views")
-	order := pflag.String("sort", "oldest", "clone: copy order: oldest, newest, views, reactions, forwards")
+	order := pflag.String("sort", "", "copy or result order: oldest, newest, views, reactions, forwards (clone: oldest, find: newest)")
+	in := pflag.StringSlice("in", nil, "find: only these channels, comma-separated ids, @names or links (default: all yours)")
+	limit := pflag.Int("limit", 50, "find: results to show")
 	pflag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: tdl channel search [WORDS...]")
 		fmt.Fprintln(os.Stderr, "       tdl channel clone [--dry-run] [--title NAME] [filters] [--sort ORDER] SOURCE")
+		fmt.Fprintln(os.Stderr, "       tdl channel find [WORDS...] [--in CHANNELS] [filters] [--sort ORDER] [--limit N]")
 		fmt.Fprintln(os.Stderr, "search: your channels and public channels matching WORDS, best first")
 		fmt.Fprintln(os.Stderr, "SOURCE: numeric channel id, @name or https://t.me/... link")
 		fmt.Fprintln(os.Stderr, "post types: "+typeNames()+";")
@@ -90,6 +95,27 @@ func main() {
 	case args[0] == "search":
 		cmd = func(ctx context.Context, e *extension.Extension) error {
 			return search(ctx, e.Client().API(), args[1:])
+		}
+	case args[0] == "find":
+		if *pattern != "" {
+			fmt.Fprintln(os.Stderr, "error: --pattern works with clone only")
+			os.Exit(2)
+		}
+		if *limit < 1 {
+			fmt.Fprintln(os.Stderr, "error: --limit must be at least 1")
+			os.Exit(2)
+		}
+		sortBy := *order
+		if sortBy == "" {
+			sortBy = "newest"
+		}
+		f, err := newFilters(*only, "", *since, *until, *match, *minViews, sortBy)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		cmd = func(ctx context.Context, e *extension.Extension) error {
+			return find(ctx, e.Client().API(), args[1:], *in, f, *limit)
 		}
 	case args[0] == "clone" && len(args) == 2:
 		f, err := newFilters(*only, *pattern, *since, *until, *match, *minViews, *order)
@@ -317,21 +343,7 @@ func pendingPosts(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, a
 		if !ok {
 			continue
 		}
-		group, _ := msg.GetGroupedID()
-		mime, ext := fileInfo(msg.Media)
-		views, _ := msg.GetViews()
-		forwards, _ := msg.GetForwards()
-		reactions := 0
-		if r, ok := msg.GetReactions(); ok {
-			for _, c := range r.Results {
-				reactions += c.Count
-			}
-		}
-		out = append(out, post{
-			id: msg.ID, group: group, date: int64(msg.Date), kind: mediaKind(msg.Media), text: msg.Message,
-			mime: mime, ext: ext,
-			views: views, reactions: reactions, forwards: forwards,
-		})
+		out = append(out, newPost(msg))
 	}
 	if err := iter.Err(); err != nil {
 		return nil, errors.Wrap(err, "read source history")
@@ -379,23 +391,57 @@ func mediaKind(m tg.MessageMediaClass) string {
 	}
 }
 
-// fileInfo returns the MIME type and file name extension of an attached
-// document, lowercase, or empty strings.
-func fileInfo(m tg.MessageMediaClass) (mime, ext string) {
+// newPost reads what the filters and the search results need from a message.
+func newPost(msg *tg.Message) post {
+	group, _ := msg.GetGroupedID()
+	views, _ := msg.GetViews()
+	forwards, _ := msg.GetForwards()
+	reactions := 0
+	if r, ok := msg.GetReactions(); ok {
+		for _, c := range r.Results {
+			reactions += c.Count
+		}
+	}
+	f := fileInfo(msg.Media)
+	return post{
+		id: msg.ID, group: group, date: int64(msg.Date), kind: mediaKind(msg.Media), text: msg.Message,
+		mime: f.mime, ext: f.ext, name: f.name, size: f.size,
+		views: views, reactions: reactions, forwards: forwards,
+	}
+}
+
+type file struct {
+	mime, ext, name string
+	size            int64
+}
+
+// fileInfo describes an attached document: lowercase MIME type and
+// extension, a display name ("Artist – Title" for songs, else the file
+// name) and the size. Zero for posts without a document.
+func fileInfo(m tg.MessageMediaClass) file {
 	md, ok := m.(*tg.MessageMediaDocument)
 	if !ok {
-		return "", ""
+		return file{}
 	}
 	doc, ok := md.Document.(*tg.Document)
 	if !ok {
-		return "", ""
+		return file{}
 	}
+	f := file{mime: strings.ToLower(doc.MimeType), size: doc.Size}
+	var song string
 	for _, a := range doc.Attributes {
-		if f, ok := a.(*tg.DocumentAttributeFilename); ok {
-			ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(f.FileName)), ".")
+		switch a := a.(type) {
+		case *tg.DocumentAttributeFilename:
+			f.name = a.FileName
+			f.ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(a.FileName)), ".")
+		case *tg.DocumentAttributeAudio:
+			song = strings.Trim(a.Performer+" – "+a.Title, " –")
 		}
 	}
-	return strings.ToLower(doc.MimeType), ext
+	if song != "" {
+		f.name = song
+	}
+	return f
 }
 
 func documentKind(attrs []tg.DocumentAttributeClass) string {

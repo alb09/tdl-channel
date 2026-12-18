@@ -17,6 +17,8 @@ type post struct {
 	kind      string
 	mime      string // of an attached file, lowercase
 	ext       string // file name extension without the dot, lowercase
+	name      string // file name, or "Artist – Title" for songs
+	size      int64  // file size in bytes
 	text      string
 	views     int
 	reactions int

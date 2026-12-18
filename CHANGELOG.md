@@ -11,6 +11,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `tdl channel search [WORDS...]`: finds channels by name among your chats and
   Telegram's public directory. Ranked fuzzy matching (case, accents, emoji,
   word starts, small typos), with subscriber count and your role per result.
+- `tdl channel find [WORDS...]`: searches messages and files across all your
+  channels or the ones given with `--in`, with the clone filters (types, file
+  extensions, dates, text, views) and `--sort`. Telegram filters on its
+  side; results link to each message for `tdl dl -u`.
 - `tdl channel clone SOURCE`: copies a channel into a new private channel with
   the same title, description and photo, all posts oldest first, without
   "Forwarded from" headers. Albums stay grouped. SOURCE is an ID, `@name` or

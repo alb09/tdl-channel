@@ -134,13 +134,24 @@ func TestNotCopied(t *testing.T) {
 
 func TestFileInfo(t *testing.T) {
 	media := &tg.MessageMediaDocument{Document: &tg.Document{
-		MimeType:   "Audio/FLAC",
-		Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: "Song.Live.FLAC"}},
+		MimeType: "Audio/FLAC",
+		Size:     12_345_678,
+		Attributes: []tg.DocumentAttributeClass{
+			&tg.DocumentAttributeFilename{FileName: "Song.Live.FLAC"},
+			&tg.DocumentAttributeAudio{Performer: "Artist", Title: "Song"},
+		},
 	}}
-	if mime, ext := fileInfo(media); mime != "audio/flac" || ext != "flac" {
-		t.Errorf("fileInfo = %q, %q", mime, ext)
+	want := file{mime: "audio/flac", ext: "flac", name: "Artist – Song", size: 12_345_678}
+	if got := fileInfo(media); got != want {
+		t.Errorf("fileInfo = %+v, want %+v", got, want)
 	}
-	if mime, ext := fileInfo(&tg.MessageMediaPhoto{}); mime != "" || ext != "" {
-		t.Errorf("photo fileInfo = %q, %q", mime, ext)
+	zip := &tg.MessageMediaDocument{Document: &tg.Document{
+		Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: "backup.zip"}},
+	}}
+	if got := fileInfo(zip); got.name != "backup.zip" || got.ext != "zip" {
+		t.Errorf("zip fileInfo = %+v", got)
+	}
+	if got := fileInfo(&tg.MessageMediaPhoto{}); got != (file{}) {
+		t.Errorf("photo fileInfo = %+v", got)
 	}
 }

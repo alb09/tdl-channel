@@ -1,9 +1,11 @@
 # tdl channel
 
-Two commands for Telegram channels, built on your existing tdl login:
+Tools for Telegram channels, built on your existing tdl login:
 
 - `tdl channel search` finds a channel by name, among your chats and
   Telegram's public directory, and shows its ID.
+- `tdl channel find` searches messages and files across many channels at
+  once, by text, type, file extension and date.
 - `tdl channel clone` copies a channel into a new private channel you own:
   same title, description and photo, all posts oldest first, without
   "Forwarded from" headers.
@@ -41,6 +43,35 @@ Other ways to get an ID:
 - Telegram Desktop: Settings → Advanced → Experimental settings →
   "Show Peer IDs in Profile", then open the channel's profile.
 - Post link: in `https://t.me/c/1234567890/123` the ID is `1234567890`.
+
+## Find messages and files
+
+Search posts across many channels at once: all channels you are in, or the
+ones you list. Telegram filters by text, date and media type on its side, so
+only matches travel.
+
+```bash
+# one song in three channels, in March 2024
+tdl channel find "artist song" --only music --in @chan1,@chan2,1234567890 \
+  --since 2024-03-01 --until 2024-03-31
+
+# flac and wav files in all your channels
+tdl channel find --only ".flac, .wav"
+
+# most viewed posts mentioning "tutorial" this year
+tdl channel find tutorial --since 2024-01-01 --sort views --limit 20
+```
+
+```
+DATE        CHANNEL                 TYPE            SIZE  NAME / TEXT                               LINK
+2024-03-14  Music Archive           audio .flac    32.6M  Artist – Song                             https://t.me/music_archive/812
+```
+
+WORDS match captions and file or song names. The type, date, `--match` and
+`--min-views` options work as for clone (`--pattern` is clone only).
+Results come newest first (`--sort` changes that), at most `--limit` (50),
+taken from the newest matches of each channel. Download one with
+`tdl dl -u LINK`.
 
 ## Clone
 
