@@ -5,7 +5,9 @@ Tools for Telegram channels, built on your existing tdl login:
 - `tdl channel search` finds a channel by name among the channels you are in
   (or, with `--global`, also in Telegram's public directory) and shows its ID.
 - `tdl channel find` searches messages and files across the channels you
-  are in, by text, type, file extension and date.
+  are in, by text, type, file extension, tag and date, optionally with the
+  messages around each result.
+- `tdl channel tags` lists the hashtags your channels use.
 - `tdl channel clone` copies a channel into a new private channel you own:
   same title, description and photo, all posts oldest first, without
   "Forwarded from" headers.
@@ -80,6 +82,42 @@ WORDS match captions and file or song names. The type, date, `--match`,
 Results come newest first (`--sort` changes that), at most `--limit` (50),
 taken from the newest matches of each channel. Download one with
 `tdl dl -u LINK`.
+
+### Messages around a result
+
+`--context N` shows the N messages before and after each result in its
+channel, the result marked with `>`. Useful with tags, where the post
+before or after the tagged one often holds the file or the explanation:
+
+```bash
+tdl channel find --tag live --context 2
+```
+
+```
+── Music Archive · https://t.me/music_archive/812
+   2024-03-14 20:01  text          Tonight's set:
+ > 2024-03-14 20:02  audio .flac   Artist – Song  32.6M  4:05
+   2024-03-14 20:03  photo         -
+```
+
+## Tags
+
+```bash
+tdl channel tags                                  # all your channels
+tdl channel tags --in @music_archive --since 2024-01-01
+tdl channel tags --only video --sort tag          # tags on videos, A to Z
+```
+
+```
+TAG                              POSTS  CHANNELS  LAST USED
+#live                              212         3  2024-03-14
+#remix                              87         1  2024-02-27
+```
+
+Lists each hashtag with the number of posts using it, in how many channels
+and when it was last used; most used first, or `--sort tag` (by name) or
+`--sort newest`. The filters choose which posts count. This reads every
+post of each channel, so limit big scans with `--in` or `--since`.
 
 ## Clone
 

@@ -161,3 +161,36 @@ func TestSortFoundByChosenTag(t *testing.T) {
 		t.Errorf("post 1 has no chosen tag and should sort last, got %d first", list[0].p.id)
 	}
 }
+
+func TestNeighbors(t *testing.T) {
+	var posts []post
+	for _, id := range []int{12, 8, 10, 11, 7, 9, 13} { // any order, as Telegram may return
+		posts = append(posts, post{id: id})
+	}
+	before, after := neighbors(posts, 10, 2)
+	if ids([][]post{before}) != "8-9" || ids([][]post{after}) != "11-12" {
+		t.Errorf("neighbors = %q / %q, want 8-9 / 11-12", ids([][]post{before}), ids([][]post{after}))
+	}
+	before, after = neighbors([]post{{id: 10}, {id: 11}}, 10, 3) // at the channel's start
+	if len(before) != 0 || ids([][]post{after}) != "11" {
+		t.Errorf("edge: %v / %v", before, after)
+	}
+}
+
+func TestBlock(t *testing.T) {
+	x := found{
+		p:    post{id: 5, kind: "audio", ext: "flac", name: "Artist – Song", size: 3 << 20, duration: 245, text: "#live"},
+		chID: 1, chTitle: "Music", chUser: "music",
+		before: []post{{id: 4, kind: "text", text: "Tonight's set:"}},
+		after:  []post{{id: 6, kind: "photo"}},
+	}
+	got := block(x)
+	for _, want := range []string{"── Music · https://t.me/music/5", "   ", "Tonight's set:", " > ", "audio .flac", "Artist – Song", "3M", "4:05", "photo"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("block missing %q:\n%s", want, got)
+		}
+	}
+	if i, j := strings.Index(got, "Tonight"), strings.Index(got, " > "); i > j {
+		t.Errorf("context before the result should come first:\n%s", got)
+	}
+}

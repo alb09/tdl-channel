@@ -459,6 +459,15 @@ func (f filters) plan(posts []post) [][]post {
 	return out
 }
 
+// keepPost checks one message against every per-post filter; find and tags
+// use it on messages from many channels.
+func (f filters) keepPost(p post) bool {
+	if !f.inRange(p.date) || !f.wanted(unit{p}) || !f.fits(p) || p.views < f.minViews || !f.hasTag(p.text) {
+		return false
+	}
+	return f.match == nil || f.match.MatchString(p.text+"\n"+p.name)
+}
+
 func (f filters) inRange(date int64) bool {
 	if !f.since.IsZero() && date < f.since.Unix() {
 		return false

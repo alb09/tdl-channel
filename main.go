@@ -1,7 +1,8 @@
 // Command tdl-channel is a tdl extension for Telegram channels.
 //
 //	tdl channel search [--global] [WORDS...]
-//	tdl channel find [WORDS...] [--in CHANNELS] [filters] [--sort ORDER] [--limit N]
+//	tdl channel find [WORDS...] [--in CHANNELS] [filters] [--sort ORDER] [--limit N] [--context N]
+//	tdl channel tags [--in CHANNELS] [filters] [--sort tag|newest] [--limit N]
 //	tdl channel clone [--dry-run] [--title NAME] [filters] [--sort ORDER] SOURCE
 //
 // search finds channels by name among your chats (with --global also in
@@ -78,12 +79,14 @@ func main() {
 	tags := pflag.String("tag", "", "only posts with any of these hashtags, comma-separated, e.g. tutorial,howto")
 	order := pflag.String("sort", "", "copy or result order: oldest, newest, views, reactions, forwards, tag (clone: oldest, find: newest)")
 	in := pflag.StringSlice("in", nil, "find: only these channels, comma-separated ids, @names or links (default: all yours)")
-	limit := pflag.Int("limit", 50, "find: results to show")
+	limit := pflag.Int("limit", 50, "find, tags: results to show")
+	around := pflag.Int("context", 0, "find: also show this many messages before and after each result")
 	global := pflag.Bool("global", false, "search: also look in Telegram's public directory for channels you have not joined")
 	pflag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: tdl channel search [--global] [WORDS...]")
 		fmt.Fprintln(os.Stderr, "       tdl channel clone [--dry-run] [--title NAME] [filters] [--sort ORDER] SOURCE")
-		fmt.Fprintln(os.Stderr, "       tdl channel find [WORDS...] [--in CHANNELS] [filters] [--sort ORDER] [--limit N]")
+		fmt.Fprintln(os.Stderr, "       tdl channel find [WORDS...] [--in CHANNELS] [filters] [--sort ORDER] [--limit N] [--context N]")
+		fmt.Fprintln(os.Stderr, "       tdl channel tags [--in CHANNELS] [filters] [--sort tag|newest] [--limit N]")
 		fmt.Fprintln(os.Stderr, "search: your channels matching WORDS, best first; --global adds public channels you have not joined")
 		fmt.Fprintln(os.Stderr, "SOURCE: numeric channel id, @name or https://t.me/... link")
 		fmt.Fprintln(os.Stderr, "post types: "+typeNames()+";")
@@ -108,8 +111,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "error: --pattern works with clone only")
 			os.Exit(2)
 		}
-		if *limit < 1 {
-			fmt.Fprintln(os.Stderr, "error: --limit must be at least 1")
+		if *limit < 1 || *around < 0 || *around > 50 {
+			fmt.Fprintln(os.Stderr, "error: --limit must be at least 1 and --context between 0 and 50")
 			os.Exit(2)
 		}
 		sortBy := *order
@@ -123,7 +126,29 @@ func main() {
 			os.Exit(2)
 		}
 		cmd = func(ctx context.Context, e *extension.Extension) error {
-			return find(ctx, e.Client().API(), args[1:], *in, f, *limit)
+			return find(ctx, e.Client().API(), args[1:], *in, f, *limit, *around)
+		}
+	case args[0] == "tags" && len(args) == 1:
+		if *pattern != "" {
+			fmt.Fprintln(os.Stderr, "error: --pattern works with clone only")
+			os.Exit(2)
+		}
+		if *order != "" && *order != "tag" && *order != "newest" {
+			fmt.Fprintln(os.Stderr, "error: tags sorts by use (default), tag or newest")
+			os.Exit(2)
+		}
+		if *limit < 1 {
+			fmt.Fprintln(os.Stderr, "error: --limit must be at least 1")
+			os.Exit(2)
+		}
+		f, err := newFilters(options{only: *only, since: *since, until: *until, match: *match, minViews: *minViews, tags: *tags,
+			minDuration: *minDur, maxDuration: *maxDur, minSize: *minSize, maxSize: *maxSize, order: *order})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		cmd = func(ctx context.Context, e *extension.Extension) error {
+			return listTags(ctx, e.Client().API(), *in, f, *limit)
 		}
 	case args[0] == "clone" && len(args) == 2:
 		f, err := newFilters(options{only: *only, pattern: *pattern, since: *since, until: *until, match: *match, tags: *tags,

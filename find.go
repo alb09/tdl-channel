@@ -18,10 +18,12 @@ const findParallel = 3 // channels searched at once; more only invites flood wai
 
 // found is one search result.
 type found struct {
-	p       post
-	chID    int64
-	chTitle string
-	chUser  string
+	p             post
+	chID          int64
+	chHash        int64 // access hash, to read the channel again for --context
+	chTitle       string
+	chUser        string
+	before, after []post // --context: neighbors in the channel, oldest first
 }
 
 // link opens the message in Telegram and works with `tdl dl -u`.
@@ -35,22 +37,16 @@ func (r found) link() string {
 // find searches messages in many channels at once: the ones named in, or
 // all channels you are in. Telegram does the text, date and media-type
 // filtering on its servers; each result is then checked against the exact types.
-func find(ctx context.Context, api *tg.Client, words []string, in []string, f filters, limit int) error {
-	keep := func(p post) bool {
-		if !f.inRange(p.date) || !f.wanted(unit{p}) || !f.fits(p) || p.views < f.minViews || !f.hasTag(p.text) {
-			return false
-		}
-		return f.match == nil || f.match.MatchString(p.text+"\n"+p.name)
-	}
+func find(ctx context.Context, api *tg.Client, words []string, in []string, f filters, limit, around int) error {
+	keep := f.keepPost
 	r := &results{seen: map[[2]int64]bool{}}
 
 	var chans []*tg.Channel
-	for _, ref := range in {
-		ch, err := resolveChannel(ctx, api, ref)
-		if err != nil {
+	if len(in) > 0 {
+		var err error
+		if chans, err = channelsFor(ctx, api, in); err != nil {
 			return err
 		}
-		chans = append(chans, ch)
 	}
 	for _, q := range queries(words, f.tags) {
 		var err error
@@ -81,17 +77,109 @@ func find(ctx context.Context, api *tg.Client, words []string, in []string, f fi
 	if len(shown) > limit {
 		shown = shown[:limit]
 	}
-	fmt.Printf("%-10s  %-22s  %-12s  %6s  %8s  %-40s  %s\n", "DATE", "CHANNEL", "TYPE", "SIZE", "LENGTH", "NAME / TEXT", "LINK")
-	for _, x := range shown {
-		fmt.Printf("%-10s  %-22s  %-12s  %6s  %8s  %-40s  %s\n",
-			time.Unix(x.p.date, 0).Local().Format(time.DateOnly), clip(x.chTitle, 22), typeLabel(x.p),
-			humanBytes(x.p.size), clock(x.p.duration), clip(label(x.p), 40), x.link())
+	if around > 0 {
+		if err := withContext(ctx, api, shown, around); err != nil {
+			return err
+		}
+		for _, x := range shown {
+			fmt.Print(block(x))
+		}
+	} else {
+		printTable(shown)
 	}
 	if more := len(list) - len(shown); more > 0 {
 		fmt.Printf("... and %d more; narrow the search or raise --limit\n", more)
 	}
 	fmt.Println("download one with: tdl dl -u LINK")
 	return nil
+}
+
+func printTable(shown []found) {
+	fmt.Printf("%-10s  %-22s  %-12s  %6s  %8s  %-40s  %s\n", "DATE", "CHANNEL", "TYPE", "SIZE", "LENGTH", "NAME / TEXT", "LINK")
+	for _, x := range shown {
+		fmt.Printf("%-10s  %-22s  %-12s  %6s  %8s  %-40s  %s\n",
+			time.Unix(x.p.date, 0).Local().Format(time.DateOnly), clip(x.chTitle, 22), typeLabel(x.p),
+			humanBytes(x.p.size), clock(x.p.duration), clip(label(x.p), 40), x.link())
+	}
+}
+
+// withContext fetches n messages before and after each result, three
+// channels at a time.
+func withContext(ctx context.Context, api *tg.Client, shown []found, n int) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(findParallel)
+	for i := range shown {
+		g.Go(func() error {
+			x := &shown[i]
+			res, err := api.MessagesGetHistory(gctx, &tg.MessagesGetHistoryRequest{
+				Peer:      &tg.InputPeerChannel{ChannelID: x.chID, AccessHash: x.chHash},
+				OffsetID:  x.p.id,
+				AddOffset: -(n + 1), // start n messages newer than the result
+				Limit:     2*n + 2,  // one spare: neighbors picks exactly n each side
+			})
+			if err != nil {
+				logf("no context for %s: %v", x.link(), err)
+				return nil
+			}
+			mod, ok := res.AsModified()
+			if !ok {
+				return nil
+			}
+			var posts []post
+			for _, m := range mod.GetMessages() {
+				if msg, ok := m.(*tg.Message); ok {
+					posts = append(posts, newPost(msg))
+				}
+			}
+			x.before, x.after = neighbors(posts, x.p.id, n)
+			return nil
+		})
+	}
+	return g.Wait()
+}
+
+// neighbors picks the n posts before and after id, both oldest first, from
+// posts in any order; the window Telegram returns may be off by one.
+func neighbors(posts []post, id, n int) (before, after []post) {
+	sort.Slice(posts, func(i, j int) bool { return posts[i].id < posts[j].id })
+	for _, p := range posts {
+		switch {
+		case p.id < id:
+			before = append(before, p)
+		case p.id > id && len(after) < n:
+			after = append(after, p)
+		}
+	}
+	if len(before) > n {
+		before = before[len(before)-n:]
+	}
+	return before, after
+}
+
+// block shows a result with its neighbors, the result marked with ">".
+func block(x found) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "── %s · %s\n", x.chTitle, x.link())
+	for _, p := range x.before {
+		b.WriteString("   " + line(p) + "\n")
+	}
+	b.WriteString(" > " + line(x.p) + "\n")
+	for _, p := range x.after {
+		b.WriteString("   " + line(p) + "\n")
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func line(p post) string {
+	s := fmt.Sprintf("%s  %-12s  %s", time.Unix(p.date, 0).Local().Format("2006-01-02 15:04"), typeLabel(p), clip(label(p), 70))
+	if p.size > 0 {
+		s += "  " + humanBytes(p.size)
+	}
+	if p.duration > 0 {
+		s += "  " + clock(p.duration)
+	}
+	return s
 }
 
 // queries are the texts to ask Telegram for: the words, or without words
@@ -202,7 +290,7 @@ func collect(ctx context.Context, iter *messages.Iterator, ch *tg.Channel, limit
 		if !keep(p) {
 			continue
 		}
-		r.add(found{p: p, chID: c.ID, chTitle: c.Title, chUser: c.Username})
+		r.add(found{p: p, chID: c.ID, chHash: c.AccessHash, chTitle: c.Title, chUser: c.Username})
 		n++
 	}
 	return iter.Err()
