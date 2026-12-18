@@ -1,9 +1,9 @@
 # tdl channel
 
-**A channel toolkit for [tdl](https://github.com/iyear/tdl)**
-([docs](https://docs.iyear.me/tdl/)). Find your channels, search their posts
-and files, explore their hashtags and clone whole channels, all from the
-terminal and with the tdl login you already have.
+**A channel toolkit for [tdl](https://docs.iyear.me/tdl/).** Find your
+channels, search their posts and files, explore their hashtags and clone
+whole channels, all from the terminal and with the tdl login you already
+have.
 
 ```bash
 tdl channel search berlin                             # which channel was it again?
@@ -22,7 +22,7 @@ tdl channel clone --only video @music_archive         # copy only the videos
 
 ## Install
 
-Requires [tdl](https://docs.iyear.me/tdl/) with a working login (`tdl login`).
+Requires tdl with a working login (`tdl login`).
 See tdl's [extensions guide](https://docs.iyear.me/tdl/guide/extensions) for
 how extensions are installed, updated and removed.
 
