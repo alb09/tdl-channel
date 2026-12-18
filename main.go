@@ -1,11 +1,11 @@
 // Command tdl-channel is a tdl extension for Telegram channels.
 //
-//	tdl channel search [WORDS...]
+//	tdl channel search [--global] [WORDS...]
 //	tdl channel find [WORDS...] [--in CHANNELS] [filters] [--sort ORDER] [--limit N]
 //	tdl channel clone [--dry-run] [--title NAME] [filters] [--sort ORDER] SOURCE
 //
-// search finds channels by name among your chats and Telegram's public
-// directory, best match first, with their ids. clone copies a whole channel
+// search finds channels by name among your chats (with --global also in
+// Telegram's public directory), best match first, with their ids. clone copies a whole channel
 // into a new private channel owned by the logged-in account; SOURCE is a
 // numeric id, @name or t.me link. find searches messages and files across
 // many channels at once, with the same filters. Filters pick posts by type, sequence
@@ -73,11 +73,12 @@ func main() {
 	order := pflag.String("sort", "", "copy or result order: oldest, newest, views, reactions, forwards (clone: oldest, find: newest)")
 	in := pflag.StringSlice("in", nil, "find: only these channels, comma-separated ids, @names or links (default: all yours)")
 	limit := pflag.Int("limit", 50, "find: results to show")
+	global := pflag.Bool("global", false, "search: also look in Telegram's public directory for channels you have not joined")
 	pflag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: tdl channel search [WORDS...]")
+		fmt.Fprintln(os.Stderr, "usage: tdl channel search [--global] [WORDS...]")
 		fmt.Fprintln(os.Stderr, "       tdl channel clone [--dry-run] [--title NAME] [filters] [--sort ORDER] SOURCE")
 		fmt.Fprintln(os.Stderr, "       tdl channel find [WORDS...] [--in CHANNELS] [filters] [--sort ORDER] [--limit N]")
-		fmt.Fprintln(os.Stderr, "search: your channels and public channels matching WORDS, best first")
+		fmt.Fprintln(os.Stderr, "search: your channels matching WORDS, best first; --global adds public channels you have not joined")
 		fmt.Fprintln(os.Stderr, "SOURCE: numeric channel id, @name or https://t.me/... link")
 		fmt.Fprintln(os.Stderr, "post types: "+typeNames()+";")
 		fmt.Fprintln(os.Stderr, "  add +text or -text for with or without caption; a|b for either, e.g. --pattern \"picture, video+text|music\"")
@@ -94,7 +95,7 @@ func main() {
 	switch {
 	case args[0] == "search":
 		cmd = func(ctx context.Context, e *extension.Extension) error {
-			return search(ctx, e.Client().API(), args[1:])
+			return search(ctx, e.Client().API(), args[1:], *global)
 		}
 	case args[0] == "find":
 		if *pattern != "" {

@@ -8,8 +8,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `tdl channel search [WORDS...]`: finds channels by name among your chats and
-  Telegram's public directory. Ranked fuzzy matching (case, accents, emoji,
+- `tdl channel search [WORDS...]`: finds channels by name among the channels
+  you are in, and with `--global` also in Telegram's public directory. Ranked fuzzy matching (case, accents, emoji,
   word starts, small typos), with subscriber count and your role per result.
 - `tdl channel find [WORDS...]`: searches messages and files across all your
   channels or the ones given with `--in`, with the clone filters (types, file

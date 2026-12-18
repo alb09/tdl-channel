@@ -2,10 +2,10 @@
 
 Tools for Telegram channels, built on your existing tdl login:
 
-- `tdl channel search` finds a channel by name, among your chats and
-  Telegram's public directory, and shows its ID.
-- `tdl channel find` searches messages and files across many channels at
-  once, by text, type, file extension and date.
+- `tdl channel search` finds a channel by name among the channels you are in
+  (or, with `--global`, also in Telegram's public directory) and shows its ID.
+- `tdl channel find` searches messages and files across the channels you
+  are in, by text, type, file extension and date.
 - `tdl channel clone` copies a channel into a new private channel you own:
   same title, description and photo, all posts oldest first, without
   "Forwarded from" headers.
@@ -22,8 +22,9 @@ tdl extension upgrade channel   # later, to update
 ## Search
 
 ```bash
-tdl channel search family photos   # best match first
-tdl channel search                 # all channels you are in
+tdl channel search family photos            # your channels, best match first
+tdl channel search                          # all channels you are in
+tdl channel search --global family photos   # also public channels you have not joined
 ```
 
 ```
@@ -36,7 +37,8 @@ tdl channel search                 # all channels you are in
 Matching ignores case, accents and emoji, accepts the start of a word
 (`fam pho`) and small typos (`famly`). Exact names rank first, then the
 whole phrase, then single words. `YOU` shows whether you own, administer or
-follow the channel; `public` means a public channel you have not joined.
+follow the channel; `public` (only with `--global`) means a public channel
+you have not joined.
 
 Other ways to get an ID:
 
@@ -47,7 +49,7 @@ Other ways to get an ID:
 ## Find messages and files
 
 Search posts across many channels at once: all channels you are in, or the
-ones you list. Telegram filters by text, date and media type on its side, so
+ones you list with `--in` (any channel you can read, joined or public). Telegram filters by text, date and media type on its side, so
 only matches travel.
 
 ```bash

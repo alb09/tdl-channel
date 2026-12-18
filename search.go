@@ -30,16 +30,16 @@ type hit struct {
 	subs   int // -1 when unknown
 }
 
-// search prints your channels and public channels that match words, best
-// match first. No words lists all your channels.
-func search(ctx context.Context, api *tg.Client, words []string) error {
+// search prints your channels that match words, best match first; with
+// global also public channels you have not joined. No words lists all yours.
+func search(ctx context.Context, api *tg.Client, words []string, global bool) error {
 	query := normWords(strings.Join(words, " "))
 
 	hits, err := myChannels(ctx, api, query)
 	if err != nil {
 		return err
 	}
-	if len(query) > 0 {
+	if global && len(query) > 0 {
 		public, err := publicChannels(ctx, api, strings.Join(words, " "), query, hits)
 		if err != nil {
 			logf("public search failed, showing your channels only: %v", err)
