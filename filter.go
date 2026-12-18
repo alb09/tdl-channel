@@ -15,43 +15,115 @@ type post struct {
 	group     int64 // album id, 0 for a single post
 	date      int64 // unix seconds
 	kind      string
+	mime      string // of an attached file, lowercase
+	ext       string // file name extension without the dot, lowercase
 	text      string
 	views     int
 	reactions int
 	forwards  int
 }
 
-// kinds a spec can name; "album" and "any" match whole posts, the rest
-// match single posts and albums made only of that kind.
-var kinds = []string{"any", "text", "photo", "video", "gif", "audio", "voice", "round", "file", "sticker", "poll", "album", "other"}
-
 const (
 	batchMax   = 100 // messages per forward call, Telegram's limit
 	maxPattern = 10
 )
 
-// spec matches one post: a kind, optionally with "+text" (has a caption or
-// text) or "-text" (has none).
-type spec struct {
-	kind string
-	text int // 0 either, 1 required, -1 forbidden
+// File extensions per category, for files sent as documents.
+var (
+	musicExts    = set("mp3 flac wav ogg oga opus m4a aac alac aif aiff wma ape")
+	pictureExts  = set("jpg jpeg png webp heic heif avif bmp tif tiff svg")
+	videoExts    = set("mp4 mkv mov avi webm m4v wmv flv 3gp mpg mpeg ts")
+	documentExts = set("pdf doc docx odt rtf txt md epub mobi azw3 djvu xls xlsx ods csv ppt pptx odp")
+	archiveExts  = set("zip rar 7z tar gz tgz bz2 xz zst iso cab")
+)
+
+func set(words string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(words) {
+		m[w] = true
+	}
+	return m
 }
 
+// types maps every type name to what it matches in one message. Plurals are
+// accepted too; "album" and "any" are handled for whole posts in match.
+var types = map[string]func(p post) bool{
+	"text":    func(p post) bool { return p.kind == "text" },
+	"photo":   func(p post) bool { return p.kind == "photo" },
+	"gif":     func(p post) bool { return p.kind == "gif" },
+	"sticker": func(p post) bool { return p.kind == "sticker" },
+	"poll":    func(p post) bool { return p.kind == "poll" },
+	"round":   func(p post) bool { return p.kind == "round" },
+	"voice":   func(p post) bool { return p.kind == "voice" },
+	"other":   func(p post) bool { return p.kind == "other" },
+	"file":    func(p post) bool { return p.kind == "file" },
+	"video": func(p post) bool {
+		return p.kind == "video" || isFile(p) && (strings.HasPrefix(p.mime, "video/") || videoExts[p.ext])
+	},
+	"music": isMusic,
+	"audio": func(p post) bool { return p.kind == "voice" || isMusic(p) },
+	"picture": func(p post) bool {
+		return p.kind == "photo" || isFile(p) && (strings.HasPrefix(p.mime, "image/") || pictureExts[p.ext])
+	},
+	"document": func(p post) bool { return isFile(p) && documentExts[p.ext] },
+	"archive":  func(p post) bool { return isFile(p) && archiveExts[p.ext] },
+}
+
+func isMusic(p post) bool {
+	return p.kind == "audio" || isFile(p) && (strings.HasPrefix(p.mime, "audio/") || musicExts[p.ext])
+}
+
+// isFile reports whether p carries a document a user would see as a file.
+func isFile(p post) bool {
+	switch p.kind {
+	case "file", "video", "audio":
+		return true
+	}
+	return false
+}
+
+var aliases = map[string]string{
+	"photos": "photo", "videos": "video", "gifs": "gif", "stickers": "sticker", "polls": "poll",
+	"voices": "voice", "files": "file", "pictures": "picture", "image": "picture", "images": "picture",
+	"documents": "document", "doc": "document", "docs": "document", "archives": "archive", "albums": "album",
+	"song": "music", "songs": "music",
+}
+
+func typeNames() string {
+	names := []string{"any", "album"}
+	for n := range types {
+		names = append(names, n)
+	}
+	sort.Strings(names[2:])
+	return strings.Join(names, ", ") + " or a file extension like .zip"
+}
+
+// alt is one alternative of a step: a type name or ".ext", optionally with
+// "+text" (has a caption or text) or "-text" (has none).
+type alt struct {
+	name string // type name, or ".ext"
+	text int    // 0 either, 1 required, -1 forbidden
+}
+
+// spec is one step of --pattern or one entry of --only: it matches a post
+// when any of its alternatives does.
+type spec []alt
+
+// parseSpecs reads "photo|picture, video+text, .zip": commas separate
+// steps, "|" separates alternatives within a step.
 func parseSpecs(s string) ([]spec, error) {
 	var out []spec
-	for _, part := range strings.Split(s, ",") {
-		part = strings.ToLower(strings.TrimSpace(part))
-		if part == "" {
+	for _, step := range strings.Split(s, ",") {
+		if strings.TrimSpace(step) == "" {
 			continue
 		}
-		sp := spec{kind: part}
-		if k, ok := strings.CutSuffix(part, "+text"); ok {
-			sp = spec{kind: k, text: 1}
-		} else if k, ok := strings.CutSuffix(part, "-text"); ok {
-			sp = spec{kind: k, text: -1}
-		}
-		if !contains(kinds, sp.kind) {
-			return nil, fmt.Errorf("unknown post type %q; use one of %s, optionally with +text or -text", part, strings.Join(kinds, ", "))
+		var sp spec
+		for _, part := range strings.Split(step, "|") {
+			a, err := parseAlt(part)
+			if err != nil {
+				return nil, err
+			}
+			sp = append(sp, a)
 		}
 		out = append(out, sp)
 	}
@@ -59,6 +131,26 @@ func parseSpecs(s string) ([]spec, error) {
 		return nil, fmt.Errorf("empty post type list %q", s)
 	}
 	return out, nil
+}
+
+func parseAlt(part string) (alt, error) {
+	part = strings.ToLower(strings.TrimSpace(part))
+	a := alt{name: part}
+	if n, ok := strings.CutSuffix(part, "+text"); ok {
+		a = alt{name: n, text: 1}
+	} else if n, ok := strings.CutSuffix(part, "-text"); ok {
+		a = alt{name: n, text: -1}
+	}
+	if real, ok := aliases[a.name]; ok {
+		a.name = real
+	}
+	switch {
+	case len(a.name) > 1 && a.name[0] == '.' && !strings.ContainsAny(a.name[1:], ". /"):
+	case a.name == "any", a.name == "album", types[a.name] != nil:
+	default:
+		return a, fmt.Errorf("unknown post type %q; use %s, with +text or -text if you like", part, typeNames())
+	}
+	return a, nil
 }
 
 func contains(list []string, s string) bool {
@@ -96,16 +188,30 @@ func (u unit) hasText() bool {
 }
 
 func (sp spec) match(u unit) bool {
+	for _, a := range sp {
+		if a.match(u) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a alt) match(u unit) bool {
 	switch {
-	case sp.text == 1 && !u.hasText(), sp.text == -1 && u.hasText():
+	case a.text == 1 && !u.hasText(), a.text == -1 && u.hasText():
 		return false
-	case sp.kind == "any":
+	case a.name == "any":
 		return true
-	case sp.kind == "album":
+	case a.name == "album":
 		return len(u) > 1
 	}
+	// an album matches a type when every item does
 	for _, p := range u {
-		if p.kind != sp.kind {
+		if a.name[0] == '.' {
+			if p.ext != a.name[1:] {
+				return false
+			}
+		} else if !types[a.name](p) {
 			return false
 		}
 	}
@@ -315,6 +421,9 @@ func describe(g []post) string {
 	var parts []string
 	for _, u := range toUnits(g) {
 		k := u[0].kind
+		if u[0].ext != "" {
+			k += " ." + u[0].ext
+		}
 		if len(u) > 1 {
 			k = fmt.Sprintf("album(%d)", len(u))
 		}

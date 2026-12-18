@@ -19,6 +19,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Clone filters: `--only` post types, `--pattern` for runs of consecutive
   posts (such as a thumbnail photo followed by a video with a description),
   `--since`/`--until`, `--match` and `--min-views`.
+- Post types by content as well as by Telegram's kind: `music`, `audio`,
+  `picture`, `video`, `document`, `archive`, any file extension such as
+  `.zip` or `.flac`, and alternatives with `|`.
 - `--sort` copies oldest first (default), newest first, or by views,
   reactions or forwards.
 - `--dry-run` to preview a clone, listing the first posts it would copy, and

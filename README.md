@@ -66,6 +66,9 @@ lists the first posts it would copy.
 # only video posts with a description
 tdl channel clone --only video+text 1234567890
 
+# only music and zip files
+tdl channel clone --only "music, .zip" 1234567890
+
 # only a thumbnail photo directly followed by a video with a description;
 # both are copied together, everything else is skipped
 tdl channel clone --pattern "photo, video+text" 1234567890
@@ -84,11 +87,27 @@ tdl channel clone --since 2024-01-01 --until 2024-12-31 \
 | `--min-views N` | posts with at least N views |
 | `--sort ORDER` | `oldest` (default), `newest`, `views`, `reactions`, `forwards` |
 
-Types: `text`, `photo`, `video`, `gif`, `audio`, `voice`, `round` (video
-message), `file`, `sticker`, `poll`, `album`, `other` and `any`. Add `+text`
-for posts with a caption or text, `-text` for posts without. An album counts
-as one post: it matches `album`, and a type like `photo` when all its items
-are photos.
+Post types:
+
+| Type | Matches |
+|---|---|
+| `photo` | compressed photos |
+| `picture` | photos, and images sent as files (png, jpg, webp, heic, ...) |
+| `video` | videos, also sent as files (mp4, mkv, mov, webm, ...) |
+| `music` | songs and other audio files (mp3, flac, wav, ogg, m4a, ...) |
+| `audio` | music and voice messages |
+| `document` | pdf, docx, odt, txt, epub, xlsx, pptx, csv, ... |
+| `archive` | zip, rar, 7z, tar, gz, iso, ... |
+| `file` | files Telegram shows as a plain file, without a player |
+| `.zip`, `.wav`, ... | files with this extension |
+| `text`, `gif`, `voice`, `round`, `sticker`, `poll`, `other` | that kind of post |
+| `album` | any album; `any` matches every post |
+
+Plurals work too (`pictures`, `docs`, `songs`). Add `+text` for posts with a
+caption or text, `-text` for posts without. Separate alternatives with `|`:
+`--pattern "picture, video+text|music"` is a picture followed by a video with
+a description or by a song. An album counts as one post: it matches `album`,
+and a type when all its items match it.
 
 `--only` and the date range pick posts first, `--pattern` then looks for its
 runs among them, and `--match` and `--min-views` test the whole run.

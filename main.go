@@ -74,7 +74,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "       tdl channel clone [--dry-run] [--title NAME] [filters] [--sort ORDER] SOURCE")
 		fmt.Fprintln(os.Stderr, "search: your channels and public channels matching WORDS, best first")
 		fmt.Fprintln(os.Stderr, "SOURCE: numeric channel id, @name or https://t.me/... link")
-		fmt.Fprintln(os.Stderr, "post types: "+strings.Join(kinds, ", ")+"; add +text or -text for with or without caption")
+		fmt.Fprintln(os.Stderr, "post types: "+typeNames()+";")
+		fmt.Fprintln(os.Stderr, "  add +text or -text for with or without caption; a|b for either, e.g. --pattern \"picture, video+text|music\"")
 		pflag.PrintDefaults()
 	}
 	pflag.Parse()
@@ -317,6 +318,7 @@ func pendingPosts(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, a
 			continue
 		}
 		group, _ := msg.GetGroupedID()
+		mime, ext := fileInfo(msg.Media)
 		views, _ := msg.GetViews()
 		forwards, _ := msg.GetForwards()
 		reactions := 0
@@ -327,6 +329,7 @@ func pendingPosts(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, a
 		}
 		out = append(out, post{
 			id: msg.ID, group: group, date: int64(msg.Date), kind: mediaKind(msg.Media), text: msg.Message,
+			mime: mime, ext: ext,
 			views: views, reactions: reactions, forwards: forwards,
 		})
 	}
@@ -374,6 +377,25 @@ func mediaKind(m tg.MessageMediaClass) string {
 	default:
 		return "other"
 	}
+}
+
+// fileInfo returns the MIME type and file name extension of an attached
+// document, lowercase, or empty strings.
+func fileInfo(m tg.MessageMediaClass) (mime, ext string) {
+	md, ok := m.(*tg.MessageMediaDocument)
+	if !ok {
+		return "", ""
+	}
+	doc, ok := md.Document.(*tg.Document)
+	if !ok {
+		return "", ""
+	}
+	for _, a := range doc.Attributes {
+		if f, ok := a.(*tg.DocumentAttributeFilename); ok {
+			ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(f.FileName)), ".")
+		}
+	}
+	return strings.ToLower(doc.MimeType), ext
 }
 
 func documentKind(attrs []tg.DocumentAttributeClass) string {

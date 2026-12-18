@@ -81,8 +81,11 @@ func TestPlan(t *testing.T) {
 
 func TestNewFiltersRejects(t *testing.T) {
 	for _, c := range []struct{ only, pattern, since, until, match, order string }{
-		{only: "picture"},
-		{pattern: "photo,videos"},
+		{only: "picturez"},
+		{pattern: "photo,vidoes"},
+		{only: "photo|"},
+		{only: ".tar.gz"},
+		{only: "."},
 		{pattern: strings.Repeat("any,", maxPattern+1)},
 		{since: "01.02.2024"},
 		{since: "2024-02-01", until: "2024-01-01"},
@@ -119,5 +122,64 @@ func TestDescribe(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("describe = %q, missing %q", got, want)
 		}
+	}
+}
+
+// files is a synthetic channel of documents and media for the type tests.
+func files() []post {
+	return []post{
+		{id: 1, kind: "audio", mime: "audio/flac", ext: "flac"},                // song with audio attribute
+		{id: 2, kind: "file", mime: "audio/x-wav", ext: "wav"},                 // wav sent as plain file
+		{id: 3, kind: "voice", mime: "audio/ogg"},                              // voice message
+		{id: 4, kind: "file", mime: "application/zip", ext: "zip"},             // archive
+		{id: 5, kind: "file", mime: "application/pdf", ext: "pdf"},             // document
+		{id: 6, kind: "photo"},                                                 // compressed photo
+		{id: 7, kind: "file", mime: "image/png", ext: "png"},                   // picture sent as file
+		{id: 8, kind: "video", mime: "video/mp4", ext: "mp4", text: "trailer"}, // video with caption
+		{id: 9, kind: "file", mime: "video/x-matroska", ext: "mkv"},            // video sent as file
+		{id: 10, kind: "sticker", mime: "image/webp", ext: "webp"},             // stickers are not pictures
+	}
+}
+
+func TestTypes(t *testing.T) {
+	for _, c := range []struct{ only, want string }{
+		{"music", "1 2"},
+		{"songs", "1 2"},
+		{"audio", "1 2 3"},
+		{"voice", "3"},
+		{"archive", "4"},
+		{"documents", "5"},
+		{"docs", "5"},
+		{"photo", "6"},
+		{"picture", "6 7"},
+		{"images", "6 7"},
+		{"video", "8 9"},
+		{"file", "2 4 5 7 9"},
+		{".zip", "4"},
+		{".WAV", "2"},
+		{".flac, .mp4", "1 8"},
+		{"video+text", "8"},
+		{"music|archive", "1 2 4"},
+		{"sticker", "10"},
+	} {
+		f := mustFilters(t, c.only, "", "", "", "", 0, "")
+		if got := ids(f.plan(files())); got != c.want {
+			t.Errorf("--only %q: got %q, want %q", c.only, got, c.want)
+		}
+	}
+}
+
+func TestPatternAlternatives(t *testing.T) {
+	posts := []post{
+		{id: 1, kind: "photo"},
+		{id: 2, kind: "video", text: "a"},
+		{id: 3, kind: "file", mime: "image/png", ext: "png"},
+		{id: 4, kind: "audio", ext: "mp3", text: "b"},
+		{id: 5, kind: "photo"},
+		{id: 6, kind: "text", text: "c"},
+	}
+	f := mustFilters(t, "", "picture, video+text|music+text", "", "", "", 0, "")
+	if got := ids(f.plan(posts)); got != "1-2 3-4" {
+		t.Errorf("got %q, want %q", got, "1-2 3-4")
 	}
 }

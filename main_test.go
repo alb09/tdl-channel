@@ -131,3 +131,16 @@ func TestNotCopied(t *testing.T) {
 		t.Errorf("notCopied = %v", got)
 	}
 }
+
+func TestFileInfo(t *testing.T) {
+	media := &tg.MessageMediaDocument{Document: &tg.Document{
+		MimeType:   "Audio/FLAC",
+		Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: "Song.Live.FLAC"}},
+	}}
+	if mime, ext := fileInfo(media); mime != "audio/flac" || ext != "flac" {
+		t.Errorf("fileInfo = %q, %q", mime, ext)
+	}
+	if mime, ext := fileInfo(&tg.MessageMediaPhoto{}); mime != "" || ext != "" {
+		t.Errorf("photo fileInfo = %q, %q", mime, ext)
+	}
+}
