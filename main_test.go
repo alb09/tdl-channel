@@ -3,25 +3,31 @@ package main
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/gotd/td/tg"
 )
 
-func TestBatchesKeepOrderAndAlbums(t *testing.T) {
-	var posts []post
+func TestBatchesKeepOrderAndGroups(t *testing.T) {
+	var groups [][]post
 	id := 1
 	for i := 0; i < 300; i++ {
-		var group int64
-		if i%25 >= 15 { // posts 15-24 of every 25 form a 10-item album
-			group = int64(1000 + i/25)
+		size := 1
+		if i%25 == 15 { // every 25th group is a 10-message album or pattern run
+			size = 10
 		}
-		posts = append(posts, post{id: id, group: group})
-		id++
+		var g []post
+		for k := 0; k < size; k++ {
+			g = append(g, post{id: id, group: int64(i)})
+			id++
+		}
+		groups = append(groups, g)
 	}
 
-	got := batches(posts)
+	got := batches(groups)
 	next := 1
 	for bi, b := range got {
-		if len(b) > 100 {
-			t.Fatalf("batch %d has %d posts, Telegram allows 100", bi, len(b))
+		if len(b) > batchMax {
+			t.Fatalf("batch %d has %d posts, Telegram allows %d", bi, len(b), batchMax)
 		}
 		for _, p := range b {
 			if p.id != next {
@@ -29,20 +35,17 @@ func TestBatchesKeepOrderAndAlbums(t *testing.T) {
 			}
 			next++
 		}
-		if bi > 0 {
-			prev := got[bi-1][len(got[bi-1])-1]
-			if b[0].group != 0 && b[0].group == prev.group {
-				t.Fatalf("album %d split across batches %d and %d", b[0].group, bi-1, bi)
-			}
+		if bi > 0 && b[0].group == got[bi-1][len(got[bi-1])-1].group {
+			t.Fatalf("group %d split across batches %d and %d", b[0].group, bi-1, bi)
 		}
 	}
-	if next != 301 {
-		t.Fatalf("lost posts: copied up to %d", next-1)
+	if next != id {
+		t.Fatalf("lost posts: copied up to %d of %d", next-1, id-1)
 	}
 }
 
 func TestAlbums(t *testing.T) {
-	units := albums([]post{{1, 0}, {2, 7}, {3, 7}, {4, 0}, {5, 8}})
+	units := albums([]post{{id: 1}, {id: 2, group: 7}, {id: 3, group: 7}, {id: 4}, {id: 5, group: 8}})
 	want := []int{1, 2, 1, 1}
 	if len(units) != len(want) {
 		t.Fatalf("got %d units, want %d", len(units), len(want))
@@ -90,5 +93,41 @@ func TestLinkTarget(t *testing.T) {
 		if got := linkTarget(in); got != want {
 			t.Errorf("linkTarget(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestMediaKind(t *testing.T) {
+	doc := func(attrs ...tg.DocumentAttributeClass) tg.MessageMediaClass {
+		return &tg.MessageMediaDocument{Document: &tg.Document{Attributes: attrs}}
+	}
+	for _, c := range []struct {
+		media tg.MessageMediaClass
+		want  string
+	}{
+		{nil, "text"},
+		{&tg.MessageMediaWebPage{}, "text"},
+		{&tg.MessageMediaPhoto{}, "photo"},
+		{&tg.MessageMediaPoll{}, "poll"},
+		{doc(&tg.DocumentAttributeVideo{}), "video"},
+		{doc(&tg.DocumentAttributeAudio{}, &tg.DocumentAttributeVideo{}), "video"},
+		{doc(&tg.DocumentAttributeVideo{RoundMessage: true}), "round"},
+		{doc(&tg.DocumentAttributeVideo{}, &tg.DocumentAttributeAnimated{}), "gif"},
+		{doc(&tg.DocumentAttributeAudio{}), "audio"},
+		{doc(&tg.DocumentAttributeAudio{Voice: true}), "voice"},
+		{doc(&tg.DocumentAttributeSticker{}), "sticker"},
+		{doc(&tg.DocumentAttributeFilename{FileName: "a.pdf"}), "file"},
+		{&tg.MessageMediaGeo{}, "other"},
+	} {
+		if got := mediaKind(c.media); got != c.want {
+			t.Errorf("mediaKind(%T) = %q, want %q", c.media, got, c.want)
+		}
+	}
+}
+
+func TestNotCopied(t *testing.T) {
+	groups := [][]post{{{id: 1}}, {{id: 2}, {id: 3}}, {{id: 4}}}
+	got := notCopied(groups, []int{2})
+	if len(got) != 2 || got[0][0].id != 1 || got[1][0].id != 4 {
+		t.Errorf("notCopied = %v", got)
 	}
 }

@@ -1,12 +1,13 @@
 // Command tdl-channel is a tdl extension for Telegram channels.
 //
 //	tdl channel search [WORDS...]
-//	tdl channel clone [--dry-run] [--title NAME] SOURCE
+//	tdl channel clone [--dry-run] [--title NAME] [filters] [--sort ORDER] SOURCE
 //
 // search finds channels by name among your chats and Telegram's public
 // directory, best match first, with their ids. clone copies a whole channel
 // into a new private channel owned by the logged-in account; SOURCE is a
-// numeric id, @name or t.me link.
+// numeric id, @name or t.me link. Filters pick posts by type, sequence
+// (--pattern), date, text and views; --sort sets the copy order.
 //
 // clone creates a private broadcast channel with the source's title, description
 // and photo, then copies every post oldest first with messages.forwardMessages
@@ -39,10 +40,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const (
-	batchSoftLimit = 90 // flush once a batch reaches this, never inside an album (max 10 items)
-	batchPause     = time.Second
-)
+const batchPause = time.Second
 
 // state is persisted per source channel in the extension's data directory.
 type state struct {
@@ -51,12 +49,8 @@ type state struct {
 	DestID         int64  `json:"dest_id"`
 	DestAccessHash int64  `json:"dest_access_hash"`
 	PhotoDone      bool   `json:"photo_done"`
-	LastCopiedID   int    `json:"last_copied_id"`
-}
-
-type post struct {
-	id    int
-	group int64
+	LastCopiedID   int    `json:"last_copied_id"`   // oldest-first copies resume after this
+	Copied         []int  `json:"copied,omitempty"` // other orders: first id of each copied group
 }
 
 // unitErrors are caused by one specific post, not by the whole request.
@@ -68,11 +62,19 @@ var unitErrors = []string{
 func main() {
 	dryRun := pflag.Bool("dry-run", false, "clone: show what would happen, change nothing")
 	title := pflag.String("title", "", "clone: title for the new channel (default: same as source)")
+	only := pflag.String("only", "", "clone: only posts of these types, e.g. photo,video+text")
+	pattern := pflag.String("pattern", "", "clone: only runs of consecutive posts matching these types in order, e.g. photo,video+text")
+	since := pflag.String("since", "", "clone: only posts from this day on (YYYY-MM-DD)")
+	until := pflag.String("until", "", "clone: only posts up to this day (YYYY-MM-DD)")
+	match := pflag.String("match", "", "clone: only posts whose text matches this regular expression (case-insensitive)")
+	minViews := pflag.Int("min-views", 0, "clone: only posts with at least this many views")
+	order := pflag.String("sort", "oldest", "clone: copy order: oldest, newest, views, reactions, forwards")
 	pflag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: tdl channel search [WORDS...]")
-		fmt.Fprintln(os.Stderr, "       tdl channel clone [--dry-run] [--title NAME] SOURCE")
+		fmt.Fprintln(os.Stderr, "       tdl channel clone [--dry-run] [--title NAME] [filters] [--sort ORDER] SOURCE")
 		fmt.Fprintln(os.Stderr, "search: your channels and public channels matching WORDS, best first")
 		fmt.Fprintln(os.Stderr, "SOURCE: numeric channel id, @name or https://t.me/... link")
+		fmt.Fprintln(os.Stderr, "post types: "+strings.Join(kinds, ", ")+"; add +text or -text for with or without caption")
 		pflag.PrintDefaults()
 	}
 	pflag.Parse()
@@ -89,8 +91,13 @@ func main() {
 			return search(ctx, e.Client().API(), args[1:])
 		}
 	case args[0] == "clone" && len(args) == 2:
+		f, err := newFilters(*only, *pattern, *since, *until, *match, *minViews, *order)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
 		cmd = func(ctx context.Context, e *extension.Extension) error {
-			return run(ctx, e, args[1], *title, *dryRun)
+			return run(ctx, e, args[1], *title, *dryRun, f)
 		}
 	default:
 		pflag.Usage()
@@ -99,7 +106,7 @@ func main() {
 	extension.New(extension.Options{})(cmd)
 }
 
-func run(ctx context.Context, e *extension.Extension, source, title string, dryRun bool) error {
+func run(ctx context.Context, e *extension.Extension, source, title string, dryRun bool, f filters) error {
 	api := e.Client().API()
 
 	src, err := resolveChannel(ctx, api, source)
@@ -121,15 +128,29 @@ func run(ctx context.Context, e *extension.Extension, source, title string, dryR
 	}
 	logf("source: %q (id %d)", src.Title, src.ID)
 
-	statePath := filepath.Join(e.Config().DataDir, "clones", fmt.Sprintf("%d.json", src.ID))
+	statePath := filepath.Join(e.Config().DataDir, "clones", f.stateName(src.ID))
 	st, err := loadState(statePath)
 	if err != nil {
 		return err
 	}
 
-	posts, err := pendingPosts(ctx, api, srcPeer, st.LastCopiedID)
+	// oldest first resumes after the last copied post; other orders read the
+	// whole history and skip the groups they copied before
+	after := st.LastCopiedID
+	if f.sort != "oldest" {
+		after = 0
+	}
+	posts, err := pendingPosts(ctx, api, srcPeer, after)
 	if err != nil {
 		return err
+	}
+	groups := f.plan(posts)
+	if f.sort != "oldest" {
+		groups = notCopied(groups, st.Copied)
+	}
+	total := 0
+	for _, g := range groups {
+		total += len(g)
 	}
 
 	if title == "" {
@@ -146,7 +167,14 @@ func run(ctx context.Context, e *extension.Extension, source, title string, dryR
 		if !st.PhotoDone {
 			logf("would copy the channel photo: %v", hasPhoto)
 		}
-		logf("would copy %d posts, oldest first, without forward headers", len(posts))
+		logf("would copy %d messages in %d posts or groups, order: %s, without forward headers", total, len(groups), f.sort)
+		for i, g := range groups {
+			if i == previewRows {
+				logf("... and %d more", len(groups)-previewRows)
+				break
+			}
+			fmt.Println("    " + describe(g))
+		}
 		return nil
 	}
 
@@ -181,23 +209,31 @@ func run(ctx context.Context, e *extension.Extension, source, title string, dryR
 		}
 	}
 
-	// 3. copy posts in batches, oldest first
-	if len(posts) == 0 {
+	// 3. copy posts: oldest first in batches, other orders group by group
+	if len(groups) == 0 {
 		logf("nothing new to copy")
 		return nil
 	}
-	logf("copying %d posts", len(posts))
+	logf("copying %d messages, order: %s", total, f.sort)
 	copied := 0
-	for _, batch := range batches(posts) {
+	step := batches(groups)
+	if f.sort != "oldest" {
+		step = groups // each forward call keeps the chosen order
+	}
+	for _, batch := range step {
 		if err := forwardBatch(ctx, api, srcPeer, destPeer, batch); err != nil {
 			return err
 		}
 		copied += len(batch)
-		st.LastCopiedID = batch[len(batch)-1].id
+		if f.sort == "oldest" {
+			st.LastCopiedID = batch[len(batch)-1].id
+		} else {
+			st.Copied = append(st.Copied, batch[0].id)
+		}
 		if err := saveState(statePath, st); err != nil {
 			return err
 		}
-		logf("%d/%d", copied, len(posts))
+		logf("%d/%d", copied, total)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -281,7 +317,18 @@ func pendingPosts(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, a
 			continue
 		}
 		group, _ := msg.GetGroupedID()
-		out = append(out, post{id: msg.ID, group: group})
+		views, _ := msg.GetViews()
+		forwards, _ := msg.GetForwards()
+		reactions := 0
+		if r, ok := msg.GetReactions(); ok {
+			for _, c := range r.Results {
+				reactions += c.Count
+			}
+		}
+		out = append(out, post{
+			id: msg.ID, group: group, date: int64(msg.Date), kind: mediaKind(msg.Media), text: msg.Message,
+			views: views, reactions: reactions, forwards: forwards,
+		})
 	}
 	if err := iter.Err(); err != nil {
 		return nil, errors.Wrap(err, "read source history")
@@ -292,22 +339,66 @@ func pendingPosts(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, a
 	return out, nil
 }
 
-// batches splits posts into forward calls of at most 100, never splitting an album.
-func batches(posts []post) [][]post {
-	var out [][]post
-	var cur []post
-	for _, p := range posts {
-		inAlbum := len(cur) > 0 && p.group != 0 && p.group == cur[len(cur)-1].group
-		if len(cur) >= batchSoftLimit && !inAlbum {
-			out = append(out, cur)
-			cur = nil
-		}
-		cur = append(cur, p)
+const previewRows = 15
+
+// notCopied drops the groups whose first message an earlier run copied.
+func notCopied(groups [][]post, copied []int) [][]post {
+	done := make(map[int]bool, len(copied))
+	for _, id := range copied {
+		done[id] = true
 	}
-	if len(cur) > 0 {
-		out = append(out, cur)
+	var out [][]post
+	for _, g := range groups {
+		if !done[g[0].id] {
+			out = append(out, g)
+		}
 	}
 	return out
+}
+
+// mediaKind names a message's content as the --only and --pattern types do.
+func mediaKind(m tg.MessageMediaClass) string {
+	switch m := m.(type) {
+	case nil, *tg.MessageMediaWebPage:
+		return "text"
+	case *tg.MessageMediaPhoto:
+		return "photo"
+	case *tg.MessageMediaPoll:
+		return "poll"
+	case *tg.MessageMediaDocument:
+		doc, ok := m.Document.(*tg.Document)
+		if !ok {
+			return "file"
+		}
+		return documentKind(doc.Attributes)
+	default:
+		return "other"
+	}
+}
+
+func documentKind(attrs []tg.DocumentAttributeClass) string {
+	kind := "file"
+	for _, a := range attrs {
+		switch a := a.(type) {
+		case *tg.DocumentAttributeAnimated:
+			return "gif" // gifs also carry a video attribute
+		case *tg.DocumentAttributeSticker:
+			return "sticker"
+		case *tg.DocumentAttributeVideo:
+			kind = "video"
+			if a.RoundMessage {
+				kind = "round"
+			}
+		case *tg.DocumentAttributeAudio:
+			if kind == "file" {
+				kind = "audio"
+				if a.Voice {
+					kind = "voice"
+				}
+			}
+		}
+	}
+	return kind
 }
 
 // albums splits a batch into single posts and whole albums.

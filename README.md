@@ -56,6 +56,48 @@ Clone takes only an ID, `@name` or link and never guesses from a name; use
 search to find the ID. If a run stops, run the same command again to
 continue; run it later to copy only new posts.
 
+### Filters and order
+
+By default clone copies every post, oldest first. Filters narrow that down;
+combine as many as you like and check the result with `--dry-run`, which
+lists the first posts it would copy.
+
+```bash
+# only video posts with a description
+tdl channel clone --only video+text 1234567890
+
+# only a thumbnail photo directly followed by a video with a description;
+# both are copied together, everything else is skipped
+tdl channel clone --pattern "photo, video+text" 1234567890
+
+# 2024 posts mentioning "tutorial" with 1,000+ views, most viewed first
+tdl channel clone --since 2024-01-01 --until 2024-12-31 \
+  --match tutorial --min-views 1000 --sort views 1234567890
+```
+
+| Option | Keeps |
+|---|---|
+| `--only TYPES` | posts of any of these types |
+| `--pattern TYPES` | runs of consecutive posts matching these types in this order |
+| `--since DAY`, `--until DAY` | posts from/up to this day, `YYYY-MM-DD`, both included |
+| `--match REGEX` | posts whose text matches, ignoring case |
+| `--min-views N` | posts with at least N views |
+| `--sort ORDER` | `oldest` (default), `newest`, `views`, `reactions`, `forwards` |
+
+Types: `text`, `photo`, `video`, `gif`, `audio`, `voice`, `round` (video
+message), `file`, `sticker`, `poll`, `album`, `other` and `any`. Add `+text`
+for posts with a caption or text, `-text` for posts without. An album counts
+as one post: it matches `album`, and a type like `photo` when all its items
+are photos.
+
+`--only` and the date range pick posts first, `--pattern` then looks for its
+runs among them, and `--match` and `--min-views` test the whole run.
+
+Each set of options keeps its own progress, so a filtered clone and a full
+clone of the same channel never mix. With `--sort oldest`, a later run copies
+only new posts; with other orders, a later run copies what is still missing,
+in that order, after what was copied before.
+
 ## License
 
 Copyright (C) 2026 Alexander Butenschön

@@ -16,6 +16,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
   "Forwarded from" headers. Albums stay grouped. SOURCE is an ID, `@name` or
   any `t.me` link, including post links.
 - Clone resumes after an interruption, and a later run copies only new posts.
-- `--dry-run` to preview a clone and `--title` to name the new channel.
+- Clone filters: `--only` post types, `--pattern` for runs of consecutive
+  posts (such as a thumbnail photo followed by a video with a description),
+  `--since`/`--until`, `--match` and `--min-views`.
+- `--sort` copies oldest first (default), newest first, or by views,
+  reactions or forwards.
+- `--dry-run` to preview a clone, listing the first posts it would copy, and
+  `--title` to name the new channel.
 
 [0.1.0]: https://github.com/alb09/tdl-channel/releases/tag/v0.1.0
