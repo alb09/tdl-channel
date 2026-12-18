@@ -103,3 +103,11 @@ func TestLabelsAndSizes(t *testing.T) {
 		}
 	}
 }
+
+func TestClock(t *testing.T) {
+	for sec, want := range map[int]string{0: "-", 5: "0:05", 245: "4:05", 3723: "1:02:03"} {
+		if got := clock(sec); got != want {
+			t.Errorf("clock(%d) = %q, want %q", sec, got, want)
+		}
+	}
+}

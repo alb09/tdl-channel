@@ -38,7 +38,7 @@ func (r found) link() string {
 func find(ctx context.Context, api *tg.Client, words []string, in []string, f filters, limit int) error {
 	q := strings.Join(words, " ")
 	keep := func(p post) bool {
-		if !f.inRange(p.date) || !f.wanted(unit{p}) || p.views < f.minViews {
+		if !f.inRange(p.date) || !f.wanted(unit{p}) || !f.fits(p) || p.views < f.minViews {
 			return false
 		}
 		return f.match == nil || f.match.MatchString(p.text+"\n"+p.name)
@@ -80,11 +80,11 @@ func find(ctx context.Context, api *tg.Client, words []string, in []string, f fi
 	if len(shown) > limit {
 		shown = shown[:limit]
 	}
-	fmt.Printf("%-10s  %-22s  %-12s  %6s  %-40s  %s\n", "DATE", "CHANNEL", "TYPE", "SIZE", "NAME / TEXT", "LINK")
+	fmt.Printf("%-10s  %-22s  %-12s  %6s  %8s  %-40s  %s\n", "DATE", "CHANNEL", "TYPE", "SIZE", "LENGTH", "NAME / TEXT", "LINK")
 	for _, x := range shown {
-		fmt.Printf("%-10s  %-22s  %-12s  %6s  %-40s  %s\n",
+		fmt.Printf("%-10s  %-22s  %-12s  %6s  %8s  %-40s  %s\n",
 			time.Unix(x.p.date, 0).Local().Format(time.DateOnly), clip(x.chTitle, 22), typeLabel(x.p),
-			humanBytes(x.p.size), clip(label(x.p), 40), x.link())
+			humanBytes(x.p.size), clock(x.p.duration), clip(label(x.p), 40), x.link())
 	}
 	if more := len(list) - len(shown); more > 0 {
 		fmt.Printf("... and %d more; narrow the search or raise --limit\n", more)
@@ -312,6 +312,18 @@ func clip(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// clock shows seconds as 4:05 or 1:02:03, "-" for none.
+func clock(sec int) string {
+	switch {
+	case sec <= 0:
+		return "-"
+	case sec < 3600:
+		return fmt.Sprintf("%d:%02d", sec/60, sec%60)
+	default:
+		return fmt.Sprintf("%d:%02d:%02d", sec/3600, sec/60%60, sec%60)
+	}
 }
 
 func humanBytes(n int64) string {

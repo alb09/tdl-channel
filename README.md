@@ -62,15 +62,18 @@ tdl channel find --only ".flac, .wav"
 
 # most viewed posts mentioning "tutorial" this year
 tdl channel find tutorial --since 2024-01-01 --sort views --limit 20
+
+# videos between 10 and 30 minutes, under 500 MB
+tdl channel find --only video --min-duration 10m --max-duration 30:00 --max-size 500M
 ```
 
 ```
-DATE        CHANNEL                 TYPE            SIZE  NAME / TEXT                               LINK
-2024-03-14  Music Archive           audio .flac    32.6M  Artist – Song                             https://t.me/music_archive/812
+DATE        CHANNEL                 TYPE            SIZE    LENGTH  NAME / TEXT                               LINK
+2024-03-14  Music Archive           audio .flac    32.6M      4:05  Artist – Song                             https://t.me/music_archive/812
 ```
 
-WORDS match captions and file or song names. The type, date, `--match` and
-`--min-views` options work as for clone (`--pattern` is clone only).
+WORDS match captions and file or song names. The type, date, `--match`,
+`--min-views`, duration and size options work as for clone (`--pattern` is clone only).
 Results come newest first (`--sort` changes that), at most `--limit` (50),
 taken from the newest matches of each channel. Download one with
 `tdl dl -u LINK`.
@@ -118,6 +121,8 @@ tdl channel clone --since 2024-01-01 --until 2024-12-31 \
 | `--since DAY`, `--until DAY` | posts from/up to this day, `YYYY-MM-DD`, both included |
 | `--match REGEX` | posts whose text matches, ignoring case |
 | `--min-views N` | posts with at least N views |
+| `--min-duration`, `--max-duration` | video and audio of this length: `90`, `1:30`, `1:02:03`, `1m30s` |
+| `--min-size`, `--max-size` | files of this size: `500K`, `10M`, `1.5G` (1024 steps) |
 | `--sort ORDER` | `oldest` (default), `newest`, `views`, `reactions`, `forwards` |
 
 Post types:
@@ -141,6 +146,9 @@ caption or text, `-text` for posts without. Separate alternatives with `|`:
 `--pattern "picture, video+text|music"` is a picture followed by a video with
 a description or by a song. An album counts as one post: it matches `album`,
 and a type when all its items match it.
+
+With a duration or size limit, posts without a duration or a file are left
+out, and an album fits when each of its files does.
 
 `--only` and the date range pick posts first, `--pattern` then looks for its
 runs among them, and `--match` and `--min-views` test the whole run.

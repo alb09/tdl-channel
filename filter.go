@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,6 +20,7 @@ type post struct {
 	ext       string // file name extension without the dot, lowercase
 	name      string // file name, or "Artist – Title" for songs
 	size      int64  // file size in bytes
+	duration  int    // seconds, for video and audio
 	text      string
 	views     int
 	reactions int
@@ -229,14 +231,28 @@ type filters struct {
 	until    time.Time // last day included, zero for no limit
 	match    *regexp.Regexp
 	minViews int
+	minDur   int    // seconds, 0 for no limit
+	maxDur   int    // seconds, 0 for no limit
+	minSize  int64  // bytes, 0 for no limit
+	maxSize  int64  // bytes, 0 for no limit
 	sort     string // oldest, newest, views, reactions, forwards
 	raw      string // the options as given; empty when none are set
 }
 
+// options are the filter flags as given; empty strings and 0 mean "not set".
+type options struct {
+	only, pattern, since, until, match string
+	minViews                           int
+	minDuration, maxDuration           string
+	minSize, maxSize                   string
+	order                              string
+}
+
 var sorts = []string{"oldest", "newest", "views", "reactions", "forwards"}
 
-// newFilters checks the clone options; empty strings and 0 mean "not set".
-func newFilters(only, pattern, since, until, match string, minViews int, order string) (filters, error) {
+// newFilters checks the filter options.
+func newFilters(o options) (filters, error) {
+	only, pattern, since, until, match, minViews, order := o.only, o.pattern, o.since, o.until, o.match, o.minViews, o.order
 	f := filters{minViews: minViews, sort: order}
 	var err error
 	if only != "" {
@@ -274,15 +290,43 @@ func newFilters(only, pattern, since, until, match string, minViews int, order s
 	if minViews < 0 {
 		return f, fmt.Errorf("--min-views must not be negative")
 	}
+	for _, d := range []struct {
+		flag, val string
+		dst       *int
+	}{{"--min-duration", o.minDuration, &f.minDur}, {"--max-duration", o.maxDuration, &f.maxDur}} {
+		if d.val == "" {
+			continue
+		}
+		if *d.dst, err = parseDuration(d.val); err != nil {
+			return f, fmt.Errorf("%s: %w", d.flag, err)
+		}
+	}
+	if f.maxDur > 0 && f.minDur > f.maxDur {
+		return f, fmt.Errorf("--min-duration is longer than --max-duration")
+	}
+	for _, d := range []struct {
+		flag, val string
+		dst       *int64
+	}{{"--min-size", o.minSize, &f.minSize}, {"--max-size", o.maxSize, &f.maxSize}} {
+		if d.val == "" {
+			continue
+		}
+		if *d.dst, err = parseSize(d.val); err != nil {
+			return f, fmt.Errorf("%s: %w", d.flag, err)
+		}
+	}
+	if f.maxSize > 0 && f.minSize > f.maxSize {
+		return f, fmt.Errorf("--min-size is larger than --max-size")
+	}
 	if f.sort == "" {
 		f.sort = "oldest"
 	}
 	if !contains(sorts, f.sort) {
 		return f, fmt.Errorf("--sort: use one of %s", strings.Join(sorts, ", "))
 	}
-	if only != "" || pattern != "" || since != "" || until != "" || match != "" || minViews != 0 || f.sort != "oldest" {
-		f.raw = fmt.Sprintf("only=%s\npattern=%s\nsince=%s\nuntil=%s\nmatch=%s\nmin-views=%d\nsort=%s",
-			only, pattern, since, until, match, minViews, f.sort)
+	o.order = f.sort
+	if o != (options{order: "oldest"}) {
+		f.raw = fmt.Sprintf("%+v", o)
 	}
 	return f, nil
 }
@@ -304,7 +348,7 @@ func (f filters) stateName(sourceID int64) string {
 func (f filters) plan(posts []post) [][]post {
 	var units []unit
 	for _, u := range toUnits(posts) {
-		if f.inRange(u[0].date) && f.wanted(u) {
+		if f.inRange(u[0].date) && f.wanted(u) && f.fitsAll(u) {
 			units = append(units, u)
 		}
 	}
@@ -369,6 +413,72 @@ func (f filters) wanted(u unit) bool {
 		}
 	}
 	return false
+}
+
+// fits checks --min/--max-duration and --min/--max-size. With any of them
+// set, posts without a duration or a file do not fit.
+func (f filters) fits(p post) bool {
+	switch {
+	case f.minDur > 0 && p.duration < f.minDur,
+		f.maxDur > 0 && (p.duration == 0 || p.duration > f.maxDur),
+		f.minSize > 0 && p.size < f.minSize,
+		f.maxSize > 0 && (p.size == 0 || p.size > f.maxSize):
+		return false
+	}
+	return true
+}
+
+// fitsAll checks every item, so an album fits when each of its files does.
+func (f filters) fitsAll(u unit) bool {
+	for _, p := range u {
+		if !f.fits(p) {
+			return false
+		}
+	}
+	return true
+}
+
+// parseDuration reads 90, 1:30, 1:02:03 or Go durations like 90s, 1m30s, 2h
+// and returns whole seconds.
+func parseDuration(s string) (int, error) {
+	s = strings.TrimSpace(s)
+	if n, err := strconv.Atoi(s); err == nil && n >= 0 {
+		return n, nil
+	}
+	if parts := strings.Split(s, ":"); len(parts) == 2 || len(parts) == 3 {
+		total := 0
+		for _, part := range parts {
+			n, err := strconv.Atoi(part)
+			if err != nil || n < 0 {
+				return 0, fmt.Errorf("want 90, 1:30, 1:02:03 or 1m30s, got %q", s)
+			}
+			total = total*60 + n
+		}
+		return total, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("want 90, 1:30, 1:02:03 or 1m30s, got %q", s)
+	}
+	return int(d.Round(time.Second) / time.Second), nil
+}
+
+// parseSize reads sizes like 500K, 10M, 1.5G, 100MB or 2GiB (all in
+// 1024 steps, as sizes are shown) or plain bytes.
+func parseSize(s string) (int64, error) {
+	t := strings.ToUpper(strings.TrimSpace(s))
+	t = strings.TrimSuffix(strings.TrimSuffix(t, "B"), "I") // MB, MIB, M all mean the same
+	mult := int64(1)
+	if t != "" {
+		if m, ok := map[byte]int64{'K': 1 << 10, 'M': 1 << 20, 'G': 1 << 30, 'T': 1 << 40}[t[len(t)-1]]; ok {
+			mult, t = m, t[:len(t)-1]
+		}
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(t), 64)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("want a size like 500K, 10M, 1.5G, got %q", s)
+	}
+	return int64(v * float64(mult)), nil
 }
 
 func (f filters) patternAt(units []unit, i int) bool {

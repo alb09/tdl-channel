@@ -25,7 +25,7 @@ func channel() []post {
 
 func mustFilters(t *testing.T, only, pattern, since, until, match string, minViews int, order string) filters {
 	t.Helper()
-	f, err := newFilters(only, pattern, since, until, match, minViews, order)
+	f, err := newFilters(options{only: only, pattern: pattern, since: since, until: until, match: match, minViews: minViews, order: order})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,12 +92,22 @@ func TestNewFiltersRejects(t *testing.T) {
 		{match: "("},
 		{order: "likes"},
 	} {
-		if _, err := newFilters(c.only, c.pattern, c.since, c.until, c.match, 0, c.order); err == nil {
+		if _, err := newFilters(options{only: c.only, pattern: c.pattern, since: c.since, until: c.until, match: c.match, order: c.order}); err == nil {
 			t.Errorf("accepted %+v", c)
 		}
 	}
-	if _, err := newFilters("", "", "", "", "", -1, ""); err == nil {
-		t.Error("accepted negative --min-views")
+	for _, o := range []options{
+		{minViews: -1},
+		{minDuration: "ten minutes"},
+		{maxDuration: "-5s"},
+		{minDuration: "10:00", maxDuration: "5:00"},
+		{minSize: "10X"},
+		{maxSize: "-1M"},
+		{minSize: "2G", maxSize: "1G"},
+	} {
+		if _, err := newFilters(o); err == nil {
+			t.Errorf("accepted %+v", o)
+		}
 	}
 }
 
@@ -181,5 +191,58 @@ func TestPatternAlternatives(t *testing.T) {
 	f := mustFilters(t, "", "picture, video+text|music+text", "", "", "", 0, "")
 	if got := ids(f.plan(posts)); got != "1-2 3-4" {
 		t.Errorf("got %q, want %q", got, "1-2 3-4")
+	}
+}
+
+func TestParseDuration(t *testing.T) {
+	for in, want := range map[string]int{
+		"90": 90, "1:30": 90, "1:02:03": 3723, "90s": 90, "1m30s": 90, "2h": 7200, " 45 ": 45, "1.5s": 2,
+	} {
+		if got, err := parseDuration(in); err != nil || got != want {
+			t.Errorf("parseDuration(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]int64{
+		"1000": 1000, "500K": 500 << 10, "500kb": 500 << 10, "10M": 10 << 20, "10MiB": 10 << 20,
+		"1.5G": 3 << 29, "2gb": 2 << 30, "1T": 1 << 40, "12B": 12,
+	} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("parseSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+}
+
+func TestDurationAndSizeFilters(t *testing.T) {
+	posts := []post{
+		{id: 1, kind: "video", duration: 30, size: 5 << 20},
+		{id: 2, kind: "video", duration: 600, size: 200 << 20},
+		{id: 3, kind: "audio", duration: 240, size: 9 << 20},
+		{id: 4, kind: "photo", size: 300 << 10},
+		{id: 5, kind: "text"},
+		{id: 6, kind: "video", group: 9, duration: 120, size: 20 << 20}, // album: both items must fit
+		{id: 7, kind: "video", group: 9, duration: 20, size: 2 << 20},
+	}
+	for _, c := range []struct {
+		o    options
+		want string
+	}{
+		{options{minDuration: "1m"}, "2 3"},
+		{options{maxDuration: "5:00"}, "1 3 6-7"},
+		{options{minDuration: "100", maxDuration: "300"}, "3"},
+		{options{minSize: "10M"}, "2"},
+		{options{maxSize: "10M"}, "1 3 4"},
+		{options{maxSize: "25M"}, "1 3 4 6-7"},
+		{options{only: "video", maxDuration: "1:00", maxSize: "10M"}, "1"},
+	} {
+		f, err := newFilters(c.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ids(f.plan(posts)); got != c.want {
+			t.Errorf("%+v: got %q, want %q", c.o, got, c.want)
+		}
 	}
 }

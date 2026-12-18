@@ -25,6 +25,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -64,12 +65,16 @@ var unitErrors = []string{
 func main() {
 	dryRun := pflag.Bool("dry-run", false, "clone: show what would happen, change nothing")
 	title := pflag.String("title", "", "clone: title for the new channel (default: same as source)")
-	only := pflag.String("only", "", "clone: only posts of these types, e.g. photo,video+text")
+	only := pflag.String("only", "", "only posts of these types, e.g. photo,video+text")
 	pattern := pflag.String("pattern", "", "clone: only runs of consecutive posts matching these types in order, e.g. photo,video+text")
-	since := pflag.String("since", "", "clone: only posts from this day on (YYYY-MM-DD)")
-	until := pflag.String("until", "", "clone: only posts up to this day (YYYY-MM-DD)")
-	match := pflag.String("match", "", "clone: only posts whose text matches this regular expression (case-insensitive)")
-	minViews := pflag.Int("min-views", 0, "clone: only posts with at least this many views")
+	since := pflag.String("since", "", "only posts from this day on (YYYY-MM-DD)")
+	until := pflag.String("until", "", "only posts up to this day (YYYY-MM-DD)")
+	match := pflag.String("match", "", "only posts whose text matches this regular expression (case-insensitive)")
+	minViews := pflag.Int("min-views", 0, "only posts with at least this many views")
+	minDur := pflag.String("min-duration", "", "only video and audio at least this long: 90, 1:30, 1m30s")
+	maxDur := pflag.String("max-duration", "", "only video and audio at most this long")
+	minSize := pflag.String("min-size", "", "only files at least this big: 500K, 10M, 1.5G")
+	maxSize := pflag.String("max-size", "", "only files at most this big")
 	order := pflag.String("sort", "", "copy or result order: oldest, newest, views, reactions, forwards (clone: oldest, find: newest)")
 	in := pflag.StringSlice("in", nil, "find: only these channels, comma-separated ids, @names or links (default: all yours)")
 	limit := pflag.Int("limit", 50, "find: results to show")
@@ -110,7 +115,8 @@ func main() {
 		if sortBy == "" {
 			sortBy = "newest"
 		}
-		f, err := newFilters(*only, "", *since, *until, *match, *minViews, sortBy)
+		f, err := newFilters(options{only: *only, since: *since, until: *until, match: *match, minViews: *minViews,
+			minDuration: *minDur, maxDuration: *maxDur, minSize: *minSize, maxSize: *maxSize, order: sortBy})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(2)
@@ -119,7 +125,8 @@ func main() {
 			return find(ctx, e.Client().API(), args[1:], *in, f, *limit)
 		}
 	case args[0] == "clone" && len(args) == 2:
-		f, err := newFilters(*only, *pattern, *since, *until, *match, *minViews, *order)
+		f, err := newFilters(options{only: *only, pattern: *pattern, since: *since, until: *until, match: *match,
+			minViews: *minViews, minDuration: *minDur, maxDuration: *maxDur, minSize: *minSize, maxSize: *maxSize, order: *order})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(2)
@@ -406,7 +413,7 @@ func newPost(msg *tg.Message) post {
 	f := fileInfo(msg.Media)
 	return post{
 		id: msg.ID, group: group, date: int64(msg.Date), kind: mediaKind(msg.Media), text: msg.Message,
-		mime: f.mime, ext: f.ext, name: f.name, size: f.size,
+		mime: f.mime, ext: f.ext, name: f.name, size: f.size, duration: f.duration,
 		views: views, reactions: reactions, forwards: forwards,
 	}
 }
@@ -414,11 +421,12 @@ func newPost(msg *tg.Message) post {
 type file struct {
 	mime, ext, name string
 	size            int64
+	duration        int // seconds
 }
 
 // fileInfo describes an attached document: lowercase MIME type and
 // extension, a display name ("Artist – Title" for songs, else the file
-// name) and the size. Zero for posts without a document.
+// name), the size and the play length. Zero for posts without a document.
 func fileInfo(m tg.MessageMediaClass) file {
 	md, ok := m.(*tg.MessageMediaDocument)
 	if !ok {
@@ -437,6 +445,9 @@ func fileInfo(m tg.MessageMediaClass) file {
 			f.ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(a.FileName)), ".")
 		case *tg.DocumentAttributeAudio:
 			song = strings.Trim(a.Performer+" – "+a.Title, " –")
+			f.duration = a.Duration
+		case *tg.DocumentAttributeVideo:
+			f.duration = int(math.Round(a.Duration))
 		}
 	}
 	if song != "" {

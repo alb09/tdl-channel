@@ -138,10 +138,10 @@ func TestFileInfo(t *testing.T) {
 		Size:     12_345_678,
 		Attributes: []tg.DocumentAttributeClass{
 			&tg.DocumentAttributeFilename{FileName: "Song.Live.FLAC"},
-			&tg.DocumentAttributeAudio{Performer: "Artist", Title: "Song"},
+			&tg.DocumentAttributeAudio{Performer: "Artist", Title: "Song", Duration: 245},
 		},
 	}}
-	want := file{mime: "audio/flac", ext: "flac", name: "Artist – Song", size: 12_345_678}
+	want := file{mime: "audio/flac", ext: "flac", name: "Artist – Song", size: 12_345_678, duration: 245}
 	if got := fileInfo(media); got != want {
 		t.Errorf("fileInfo = %+v, want %+v", got, want)
 	}
@@ -150,6 +150,12 @@ func TestFileInfo(t *testing.T) {
 	}}
 	if got := fileInfo(zip); got.name != "backup.zip" || got.ext != "zip" {
 		t.Errorf("zip fileInfo = %+v", got)
+	}
+	video := &tg.MessageMediaDocument{Document: &tg.Document{
+		Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeVideo{Duration: 89.6}},
+	}}
+	if got := fileInfo(video); got.duration != 90 {
+		t.Errorf("video duration = %d, want 90 (rounded)", got.duration)
 	}
 	if got := fileInfo(&tg.MessageMediaPhoto{}); got != (file{}) {
 		t.Errorf("photo fileInfo = %+v", got)
