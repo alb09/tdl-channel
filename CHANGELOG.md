@@ -4,7 +4,7 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - 2026-12-18
+## [1.0.0] - 2026-12-18
 
 ### Added
 
@@ -39,4 +39,4 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `--dry-run` to preview a clone, listing the first posts it would copy, and
   `--title` to name the new channel.
 
-[0.1.0]: https://github.com/alb09/tdl-channel/releases/tag/v0.1.0
+[1.0.0]: https://github.com/alb09/tdl-channel/releases/tag/v1.0.0
