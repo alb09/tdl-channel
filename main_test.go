@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -70,12 +71,12 @@ func TestStateRoundTrip(t *testing.T) {
 	if st, err := loadState(path); err != nil || st.DestID != 0 {
 		t.Fatalf("missing state should be empty, got %+v, %v", st, err)
 	}
-	want := state{SourceID: 1, SourceTitle: "Example", DestID: 2, DestAccessHash: 3, PhotoDone: true, LastCopiedID: 42}
+	want := state{SourceID: 1, SourceTitle: "Example", DestID: 2, DestAccessHash: 3, PhotoDone: true, LastCopiedID: 42, Copied: []int{7, 9}}
 	if err := saveState(path, want); err != nil {
 		t.Fatal(err)
 	}
 	got, err := loadState(path)
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, %v; want %+v", got, err, want)
 	}
 }

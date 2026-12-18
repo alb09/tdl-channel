@@ -91,8 +91,8 @@ func TestLabelsAndSizes(t *testing.T) {
 	if got := label(post{text: "multi\nline   text"}); got != "multi line text" {
 		t.Errorf("label = %q", got)
 	}
-	if got := clip("Family Photos Archive", 10); got != "Family Ph…" {
-		t.Errorf("clip = %q", got)
+	if got := label(post{kind: "photo"}); got != "-" {
+		t.Errorf("an uncaptioned photo should show -, got %q", got)
 	}
 	if got := typeLabel(post{kind: "file", ext: "zip"}); got != "file .zip" {
 		t.Errorf("typeLabel = %q", got)

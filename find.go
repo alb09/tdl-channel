@@ -37,9 +37,10 @@ func (r found) link() string {
 // find searches messages in many channels at once: the ones named in, or
 // all channels you are in. Telegram does the text, date and media-type
 // filtering on its servers; each result is then checked against the exact types.
-func find(ctx context.Context, api *tg.Client, words []string, in []string, f filters, limit, around int) error {
+func find(ctx context.Context, api *tg.Client, words []string, in []string, f filters, limit, around, depth int) error {
 	keep := f.keepPost
-	r := &results{seen: map[[2]int64]bool{}}
+	r := &results{seen: map[[2]int64]bool{}, depth: depth}
+	r.minDate, _ = f.dateRange()
 
 	var chans []*tg.Channel
 	if len(in) > 0 {
@@ -53,20 +54,22 @@ func find(ctx context.Context, api *tg.Client, words []string, in []string, f fi
 		switch {
 		case len(in) > 0:
 			err = findIn(ctx, api, chans, q, f, limit, keep, r)
-		case q != "":
+		default:
+			// Telegram's global search needs words or a media type; without
+			// either it refuses, and we read channel by channel instead
 			err = findGlobal(ctx, api, q, f, limit, keep, r)
 			if tgerr.Is(err, "SEARCH_QUERY_EMPTY", "QUERY_EMPTY") {
 				err = findInMine(ctx, api, q, f, limit, keep, r)
 			}
-		default:
-			// global search needs words; without them search channel by channel
-			err = findInMine(ctx, api, q, f, limit, keep, r)
 		}
 		if err != nil {
 			return err
 		}
 	}
 
+	if r.capped > 0 {
+		logf("searches stopped after reading %d messages: %d; raise --depth to look further back", depth, r.capped)
+	}
 	list := r.list
 	sortFound(list, f)
 	if len(list) == 0 {
@@ -97,9 +100,9 @@ func find(ctx context.Context, api *tg.Client, words []string, in []string, f fi
 func printTable(shown []found) {
 	fmt.Printf("%-10s  %-22s  %-12s  %6s  %8s  %-40s  %s\n", "DATE", "CHANNEL", "TYPE", "SIZE", "LENGTH", "NAME / TEXT", "LINK")
 	for _, x := range shown {
-		fmt.Printf("%-10s  %-22s  %-12s  %6s  %8s  %-40s  %s\n",
-			time.Unix(x.p.date, 0).Local().Format(time.DateOnly), clip(x.chTitle, 22), typeLabel(x.p),
-			humanBytes(x.p.size), clock(x.p.duration), clip(label(x.p), 40), x.link())
+		fmt.Printf("%-10s  %s  %-12s  %6s  %8s  %s  %s\n",
+			time.Unix(x.p.date, 0).Local().Format(time.DateOnly), pad(x.chTitle, 22), typeLabel(x.p),
+			humanBytes(x.p.size), clock(x.p.duration), pad(label(x.p), 40), x.link())
 	}
 }
 
@@ -198,9 +201,12 @@ func queries(words []string, tags map[string]bool) []string {
 
 // results collects matches from parallel searches, once each.
 type results struct {
-	mu   sync.Mutex
-	seen map[[2]int64]bool
-	list []found
+	mu      sync.Mutex
+	seen    map[[2]int64]bool
+	list    []found
+	depth   int // messages one search reads at most
+	minDate int // --since as unix seconds: results come newest first, so stop there
+	capped  int // searches that hit depth before finding enough
 }
 
 func (r *results) add(x found) {
@@ -244,6 +250,9 @@ func findInMine(ctx context.Context, api *tg.Client, q string, f filters, limit 
 
 func findIn(ctx context.Context, api *tg.Client, chans []*tg.Channel, q string, f filters, limit int, keep func(post) bool, r *results) error {
 	minDate, maxDate := f.dateRange()
+	if len(chans) > 1 {
+		logf("searching %d channels one by one…", len(chans))
+	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(findParallel)
 	for _, ch := range chans {
@@ -269,12 +278,25 @@ func findIn(ctx context.Context, api *tg.Client, chans []*tg.Channel, q string, 
 // collect reads one result stream, newest first, until limit matches. ch is
 // the channel searched, or nil for global results that name their own.
 func collect(ctx context.Context, iter *messages.Iterator, ch *tg.Channel, limit int, keep func(post) bool, r *results) error {
-	n := 0
+	depth := r.depth
+	if ch == nil {
+		depth *= 10 // the global search covers all channels in one stream
+	}
+	n, read := 0, 0
 	for n < limit && iter.Next(ctx) {
+		if read++; read > depth {
+			r.mu.Lock()
+			r.capped++
+			r.mu.Unlock()
+			break
+		}
 		elem := iter.Value()
 		msg, ok := elem.Msg.(*tg.Message)
 		if !ok {
 			continue
+		}
+		if r.minDate > 0 && msg.Date < r.minDate {
+			break // Telegram's global search does not always honor min_date
 		}
 		c := ch
 		if c == nil {
@@ -411,15 +433,10 @@ func label(p post) string {
 	if p.name != "" {
 		return p.name
 	}
-	return strings.Join(strings.Fields(p.text), " ")
-}
-
-func clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
+	if t := clean(p.text); t != "" {
+		return t
 	}
-	return string(r[:n-1]) + "…"
+	return "-"
 }
 
 // clock shows seconds as 4:05 or 1:02:03, "-" for none.

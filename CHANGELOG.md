@@ -23,6 +23,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Clone filters: `--only` post types, `--pattern` for runs of consecutive
   posts (such as a thumbnail photo followed by a video with a description),
   `--since`/`--until`, `--match` and `--min-views`.
+- `--depth N` caps how many messages find and tags read per channel.
 - `tdl channel tags` lists the hashtags used in your channels with counts
   and last use.
 - `find --context N` shows the messages before and after each result.

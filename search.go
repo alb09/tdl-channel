@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -72,8 +73,8 @@ func search(ctx context.Context, api *tg.Client, words []string, global bool) er
 		if h.ch.Noforwards {
 			title += "  (protected, cannot be cloned)"
 		}
-		fmt.Printf("%3d  %-14d %7s  %-7s  %-24s %s\n",
-			i+1, h.ch.ID, humanCount(h.subs), role(h), username(h.ch), title)
+		fmt.Printf("%3d  %-14d %7s  %-7s  %s %s\n",
+			i+1, h.ch.ID, humanCount(h.subs), role(h), pad(username(h.ch), 24), clean(title))
 	}
 	if more := len(hits) - len(shown); more > 0 {
 		fmt.Printf("     ... and %d more; add words to narrow it down\n", more)
@@ -96,7 +97,9 @@ func myChannels(ctx context.Context, api *tg.Client, query []string) ([]hit, err
 		}
 		s := 1.0
 		if len(query) > 0 {
-			if s = score(query, ch.Title, ch.Username); s == 0 {
+			if isID(query, ch.ID) {
+				s = idScore
+			} else if s = score(query, ch.Title, ch.Username); s == 0 {
 				continue
 			}
 			s += memberWeight
@@ -289,4 +292,17 @@ func typoDistance(a, b []rune) int {
 		}
 	}
 	return d[len(a)][len(b)]
+}
+
+// idScore puts a channel whose ID was typed above every name match.
+const idScore = 100
+
+// isID reports whether the query is the channel's ID, also in the -100…
+// form tdl and bots show.
+func isID(query []string, id int64) bool {
+	if len(query) != 1 {
+		return false
+	}
+	q := strings.TrimPrefix(query[0], "100")
+	return query[0] == strconv.FormatInt(id, 10) || q == strconv.FormatInt(id, 10)
 }

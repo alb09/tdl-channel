@@ -80,7 +80,9 @@ DATE        CHANNEL                 TYPE            SIZE    LENGTH  NAME / TEXT 
 WORDS match captions and file or song names. The type, date, `--match`,
 `--min-views`, duration and size options work as for clone (`--pattern` is clone only).
 Results come newest first (`--sort` changes that), at most `--limit` (50),
-taken from the newest matches of each channel. Download one with
+taken from the newest matches of each channel. Each channel search reads
+at most `--depth` (3000) messages, so rare matches deep in a big channel
+need a higher `--depth` or a `--since`/`--until` range. Download one with
 `tdl dl -u LINK`.
 
 ### Messages around a result
@@ -116,8 +118,9 @@ TAG                              POSTS  CHANNELS  LAST USED
 
 Lists each hashtag with the number of posts using it, in how many channels
 and when it was last used; most used first, or `--sort tag` (by name) or
-`--sort newest`. The filters choose which posts count. This reads every
-post of each channel, so limit big scans with `--in` or `--since`.
+`--sort newest`. The filters choose which posts count. It reads the newest
+300 posts of each of your channels, or 3000 of each channel named with
+`--in`; `--depth N` changes that and `--since` stops earlier.
 
 ## Clone
 

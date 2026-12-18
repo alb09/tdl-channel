@@ -81,6 +81,7 @@ func main() {
 	in := pflag.StringSlice("in", nil, "find: only these channels, comma-separated ids, @names or links (default: all yours)")
 	limit := pflag.Int("limit", 50, "find, tags: results to show")
 	around := pflag.Int("context", 0, "find: also show this many messages before and after each result")
+	depth := pflag.Int("depth", 3000, "find, tags: messages to read per channel at most (per type for find; tags without --in: 300)")
 	global := pflag.Bool("global", false, "search: also look in Telegram's public directory for channels you have not joined")
 	pflag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: tdl channel search [--global] [WORDS...]")
@@ -111,8 +112,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "error: --pattern works with clone only")
 			os.Exit(2)
 		}
-		if *limit < 1 || *around < 0 || *around > 50 {
-			fmt.Fprintln(os.Stderr, "error: --limit must be at least 1 and --context between 0 and 50")
+		if *limit < 1 || *depth < 1 || *around < 0 || *around > 50 {
+			fmt.Fprintln(os.Stderr, "error: --limit and --depth must be at least 1, --context between 0 and 50")
 			os.Exit(2)
 		}
 		sortBy := *order
@@ -126,7 +127,7 @@ func main() {
 			os.Exit(2)
 		}
 		cmd = func(ctx context.Context, e *extension.Extension) error {
-			return find(ctx, e.Client().API(), args[1:], *in, f, *limit, *around)
+			return find(ctx, e.Client().API(), args[1:], *in, f, *limit, *around, *depth)
 		}
 	case args[0] == "tags" && len(args) == 1:
 		if *pattern != "" {
@@ -137,8 +138,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "error: tags sorts by use (default), tag or newest")
 			os.Exit(2)
 		}
-		if *limit < 1 {
-			fmt.Fprintln(os.Stderr, "error: --limit must be at least 1")
+		if *limit < 1 || *depth < 1 {
+			fmt.Fprintln(os.Stderr, "error: --limit and --depth must be at least 1")
 			os.Exit(2)
 		}
 		f, err := newFilters(options{only: *only, since: *since, until: *until, match: *match, minViews: *minViews, tags: *tags,
@@ -147,8 +148,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(2)
 		}
+		if len(*in) == 0 && !pflag.CommandLine.Changed("depth") {
+			*depth = 300 // all channels at 3000 posts each would take hours
+		}
 		cmd = func(ctx context.Context, e *extension.Extension) error {
-			return listTags(ctx, e.Client().API(), *in, f, *limit)
+			return listTags(ctx, e.Client().API(), *in, f, *limit, *depth)
 		}
 	case args[0] == "clone" && len(args) == 2:
 		f, err := newFilters(options{only: *only, pattern: *pattern, since: *since, until: *until, match: *match, tags: *tags,
@@ -162,6 +166,14 @@ func main() {
 		}
 	default:
 		pflag.Usage()
+		switch args[0] {
+		case "clone":
+			fmt.Fprintln(os.Stderr, "\nerror: clone takes exactly one channel: an id, @name or t.me link")
+		case "tags":
+			fmt.Fprintln(os.Stderr, "\nerror: tags takes no words; narrow it with --in, --since or --only")
+		default:
+			fmt.Fprintf(os.Stderr, "\nerror: unknown command %q; use search, find, tags or clone\n", args[0])
+		}
 		os.Exit(2)
 	}
 	extension.New(extension.Options{})(cmd)
@@ -201,7 +213,8 @@ func run(ctx context.Context, e *extension.Extension, source, title string, dryR
 	if f.sort != "oldest" {
 		after = 0
 	}
-	posts, err := pendingPosts(ctx, api, srcPeer, after)
+	minDate, maxDate := f.dateRange()
+	posts, err := pendingPosts(ctx, api, srcPeer, after, minDate, maxDate)
 	if err != nil {
 		return err
 	}
@@ -365,13 +378,26 @@ func findChannelInDialogs(ctx context.Context, api *tg.Client, id int64) (*tg.Ch
 }
 
 // pendingPosts returns the posts newer than after, oldest first.
-func pendingPosts(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, after int) ([]post, error) {
+// pendingPosts reads the posts newer than after, oldest first. With
+// minDate/maxDate (unix seconds, 0 for none) it reads only that range, so a
+// date filter on a huge channel does not read all of its history.
+func pendingPosts(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, after, minDate, maxDate int) ([]post, error) {
 	var out []post
-	iter := messages.NewQueryBuilder(api).GetHistory(peer).BatchSize(100).Iter()
-	for iter.Next(ctx) {
+	b := messages.NewQueryBuilder(api).GetHistory(peer).BatchSize(100)
+	if maxDate > 0 {
+		b = b.OffsetDate(maxDate + 1)
+	}
+	iter := b.Iter()
+	for read := 1; iter.Next(ctx); read++ {
+		if read%5000 == 0 {
+			logf("read %d posts…", read)
+		}
 		m := iter.Value().Msg
 		if m.GetID() <= after {
 			break // history comes newest first
+		}
+		if msg, ok := m.(*tg.Message); ok && minDate > 0 && msg.Date < minDate {
+			break
 		}
 		msg, ok := m.(*tg.Message) // service messages cannot be forwarded
 		if !ok {
@@ -648,5 +674,5 @@ func saveState(path string, st state) error {
 }
 
 func logf(format string, args ...any) {
-	fmt.Printf("==> "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "==> "+format+"\n", args...)
 }

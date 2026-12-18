@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gotd/td/telegram/query/messages"
@@ -65,13 +66,15 @@ func (c *tagCounter) sorted(order string) []*tagStat {
 // listTags prints the hashtags used in the channels named in, or in all
 // channels you are in, with how often, where and when they were last used.
 // The filters choose which posts count; --since/--until limit the scan.
-func listTags(ctx context.Context, api *tg.Client, in []string, f filters, limit int) error {
+func listTags(ctx context.Context, api *tg.Client, in []string, f filters, limit, depth int) error {
 	chans, err := channelsFor(ctx, api, in)
 	if err != nil {
 		return err
 	}
 	c := &tagCounter{stats: map[string]*tagStat{}}
 	minDate, maxDate := f.dateRange()
+	logf("channels: %d, reading up to %d posts in each…", len(chans), depth)
+	var capped atomic.Int32
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(findParallel)
@@ -82,7 +85,11 @@ func listTags(ctx context.Context, api *tg.Client, in []string, f filters, limit
 				b = b.OffsetDate(maxDate + 1) // history starts before this date
 			}
 			iter := b.Iter()
-			for iter.Next(gctx) {
+			for read := 0; iter.Next(gctx); read++ {
+				if read == depth {
+					capped.Add(1)
+					break
+				}
 				msg, ok := iter.Value().Msg.(*tg.Message)
 				if !ok {
 					continue
@@ -104,6 +111,9 @@ func listTags(ctx context.Context, api *tg.Client, in []string, f filters, limit
 		return err
 	}
 
+	if n := capped.Load(); n > 0 {
+		logf("channels with more than %d posts: %d; raise --depth or narrow with --since to count further back", depth, n)
+	}
 	list := c.sorted(f.sort)
 	if len(list) == 0 {
 		logf("no hashtags found in %d channels", len(chans))
@@ -115,7 +125,7 @@ func listTags(ctx context.Context, api *tg.Client, in []string, f filters, limit
 			fmt.Printf("... and %d more; raise --limit to see them\n", len(list)-limit)
 			break
 		}
-		fmt.Printf("%-30s  %6d  %8d  %s\n", clip("#"+s.tag, 30), s.posts, len(s.chans),
+		fmt.Printf("%s  %6d  %8d  %s\n", pad("#"+s.tag, 30), s.posts, len(s.chans),
 			time.Unix(s.last, 0).Local().Format(time.DateOnly))
 	}
 	return nil
