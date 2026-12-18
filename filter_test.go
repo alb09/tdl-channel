@@ -104,6 +104,8 @@ func TestNewFiltersRejects(t *testing.T) {
 		{minSize: "10X"},
 		{maxSize: "-1M"},
 		{minSize: "2G", maxSize: "1G"},
+		{tags: "how-to"},
+		{tags: " , #"},
 	} {
 		if _, err := newFilters(o); err == nil {
 			t.Errorf("accepted %+v", o)
@@ -236,6 +238,43 @@ func TestDurationAndSizeFilters(t *testing.T) {
 		{options{maxSize: "10M"}, "1 3 4"},
 		{options{maxSize: "25M"}, "1 3 4 6-7"},
 		{options{only: "video", maxDuration: "1:00", maxSize: "10M"}, "1"},
+	} {
+		f, err := newFilters(c.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ids(f.plan(posts)); got != c.want {
+			t.Errorf("%+v: got %q, want %q", c.o, got, c.want)
+		}
+	}
+}
+
+func TestTagsOf(t *testing.T) {
+	got := tagsOf("New #Tutorial on #go_lang, see #tutorial again and #Ünïcode2024! not a tag: # or C#")
+	want := []string{"tutorial", "go_lang", "ünïcode2024"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("tagsOf = %q, want %q", got, want)
+	}
+}
+
+func TestTagFilterAndSort(t *testing.T) {
+	posts := []post{
+		{id: 1, kind: "video", text: "intro #howto"},
+		{id: 2, kind: "text", text: "news without tags"},
+		{id: 3, kind: "photo", group: 5, text: "#Recipes album"},
+		{id: 4, kind: "photo", group: 5}, // album: tagged through its caption
+		{id: 5, kind: "video", text: "#tutorial part 1 #howto"},
+		{id: 6, kind: "text", text: "#zebra facts"},
+	}
+	for _, c := range []struct {
+		o    options
+		want string
+	}{
+		{options{tags: "howto"}, "1 5"},
+		{options{tags: "#recipes, tutorial"}, "3-4 5"},
+		{options{tags: "HOWTO", only: "video+text"}, "1 5"},
+		{options{order: "tag"}, "1 3-4 5 6 2"},                // howto, recipes, tutorial, zebra, untagged last
+		{options{tags: "howto,zebra", order: "tag"}, "1 5 6"}, // 5 is #tutorial #howto: sorted under howto
 	} {
 		f, err := newFilters(c.o)
 		if err != nil {

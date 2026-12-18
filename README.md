@@ -63,6 +63,9 @@ tdl channel find --only ".flac, .wav"
 # most viewed posts mentioning "tutorial" this year
 tdl channel find tutorial --since 2024-01-01 --sort views --limit 20
 
+# posts tagged #tutorial or #howto, grouped by tag
+tdl channel find --tag tutorial,howto --sort tag
+
 # videos between 10 and 30 minutes, under 500 MB
 tdl channel find --only video --min-duration 10m --max-duration 30:00 --max-size 500M
 ```
@@ -121,9 +124,10 @@ tdl channel clone --since 2024-01-01 --until 2024-12-31 \
 | `--since DAY`, `--until DAY` | posts from/up to this day, `YYYY-MM-DD`, both included |
 | `--match REGEX` | posts whose text matches, ignoring case |
 | `--min-views N` | posts with at least N views |
+| `--tag TAGS` | posts with any of these hashtags, e.g. `tutorial,howto` (case and `#` optional) |
 | `--min-duration`, `--max-duration` | video and audio of this length: `90`, `1:30`, `1:02:03`, `1m30s` |
 | `--min-size`, `--max-size` | files of this size: `500K`, `10M`, `1.5G` (1024 steps) |
-| `--sort ORDER` | `oldest` (default), `newest`, `views`, `reactions`, `forwards` |
+| `--sort ORDER` | `oldest` (default), `newest`, `views`, `reactions`, `forwards`, `tag` |
 
 Post types:
 
@@ -149,6 +153,10 @@ and a type when all its items match it.
 
 With a duration or size limit, posts without a duration or a file are left
 out, and an album fits when each of its files does.
+
+`--sort tag` groups posts by hashtag, alphabetically, untagged posts last;
+with `--tag` it uses the first matching tag. Without search words, find
+hands `--tag` to Telegram's search, so tagged posts are found on its side.
 
 `--only` and the date range pick posts first, `--pattern` then looks for its
 runs among them, and `--match` and `--min-views` test the whole run.

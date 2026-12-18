@@ -230,6 +230,7 @@ type filters struct {
 	since    time.Time // first day included, zero for no limit
 	until    time.Time // last day included, zero for no limit
 	match    *regexp.Regexp
+	tags     map[string]bool // --tag: any of these hashtags, lowercase, no "#"
 	minViews int
 	minDur   int    // seconds, 0 for no limit
 	maxDur   int    // seconds, 0 for no limit
@@ -243,12 +244,53 @@ type filters struct {
 type options struct {
 	only, pattern, since, until, match string
 	minViews                           int
+	tags                               string
 	minDuration, maxDuration           string
 	minSize, maxSize                   string
 	order                              string
 }
 
-var sorts = []string{"oldest", "newest", "views", "reactions", "forwards"}
+var sorts = []string{"oldest", "newest", "views", "reactions", "forwards", "tag"}
+
+// hashtag is what Telegram turns into a tag link: # and letters, digits or _.
+var hashtag = regexp.MustCompile(`#([\p{L}\p{N}_]+)`)
+
+// tagsOf returns the hashtags in text, lowercase, without "#", first seen first.
+func tagsOf(text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range hashtag.FindAllStringSubmatch(text, -1) {
+		if t := strings.ToLower(m[1]); !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// hasTag reports whether text carries any of the --tag hashtags.
+func (f filters) hasTag(text string) bool {
+	if len(f.tags) == 0 {
+		return true
+	}
+	for _, t := range tagsOf(text) {
+		if f.tags[t] {
+			return true
+		}
+	}
+	return false
+}
+
+// sortTag is what --sort tag orders by: the first --tag hashtag in text,
+// or with no --tag its first hashtag; untagged text sorts last.
+func (f filters) sortTag(text string) string {
+	for _, t := range tagsOf(text) {
+		if len(f.tags) == 0 || f.tags[t] {
+			return t
+		}
+	}
+	return "\U0010FFFF"
+}
 
 // newFilters checks the filter options.
 func newFilters(o options) (filters, error) {
@@ -281,6 +323,22 @@ func newFilters(o options) (filters, error) {
 	}
 	if !f.since.IsZero() && !f.until.IsZero() && f.until.Before(f.since) {
 		return f, fmt.Errorf("--until %s is before --since %s", until, since)
+	}
+	if o.tags != "" {
+		f.tags = map[string]bool{}
+		for _, t := range strings.Split(o.tags, ",") {
+			t = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(t), "#"))
+			if t == "" {
+				continue
+			}
+			if !hashtag.MatchString("#"+t) || hashtag.FindString("#"+t) != "#"+t {
+				return f, fmt.Errorf("--tag: %q is not a hashtag (letters, digits and _ only)", t)
+			}
+			f.tags[t] = true
+		}
+		if len(f.tags) == 0 {
+			return f, fmt.Errorf("--tag: no tag given")
+		}
 	}
 	if match != "" {
 		if f.match, err = regexp.Compile("(?i)" + match); err != nil {
@@ -372,6 +430,9 @@ func (f filters) plan(posts []post) [][]post {
 
 	var out [][]post
 	for _, g := range groups {
+		if !f.hasTag(allText(g)) {
+			continue
+		}
 		if f.match != nil && !f.match.MatchString(allText(g)) {
 			continue
 		}
@@ -392,6 +453,8 @@ func (f filters) plan(posts []post) [][]post {
 			return map[string]int{"views": v, "reactions": r, "forwards": fw}[f.sort]
 		}
 		sort.SliceStable(out, func(i, j int) bool { return key(out[i]) > key(out[j]) })
+	case "tag":
+		sort.SliceStable(out, func(i, j int) bool { return f.sortTag(allText(out[i])) < f.sortTag(allText(out[j])) })
 	}
 	return out
 }

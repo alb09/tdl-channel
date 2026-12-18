@@ -75,7 +75,8 @@ func main() {
 	maxDur := pflag.String("max-duration", "", "only video and audio at most this long")
 	minSize := pflag.String("min-size", "", "only files at least this big: 500K, 10M, 1.5G")
 	maxSize := pflag.String("max-size", "", "only files at most this big")
-	order := pflag.String("sort", "", "copy or result order: oldest, newest, views, reactions, forwards (clone: oldest, find: newest)")
+	tags := pflag.String("tag", "", "only posts with any of these hashtags, comma-separated, e.g. tutorial,howto")
+	order := pflag.String("sort", "", "copy or result order: oldest, newest, views, reactions, forwards, tag (clone: oldest, find: newest)")
 	in := pflag.StringSlice("in", nil, "find: only these channels, comma-separated ids, @names or links (default: all yours)")
 	limit := pflag.Int("limit", 50, "find: results to show")
 	global := pflag.Bool("global", false, "search: also look in Telegram's public directory for channels you have not joined")
@@ -115,7 +116,7 @@ func main() {
 		if sortBy == "" {
 			sortBy = "newest"
 		}
-		f, err := newFilters(options{only: *only, since: *since, until: *until, match: *match, minViews: *minViews,
+		f, err := newFilters(options{only: *only, since: *since, until: *until, match: *match, minViews: *minViews, tags: *tags,
 			minDuration: *minDur, maxDuration: *maxDur, minSize: *minSize, maxSize: *maxSize, order: sortBy})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
@@ -125,7 +126,7 @@ func main() {
 			return find(ctx, e.Client().API(), args[1:], *in, f, *limit)
 		}
 	case args[0] == "clone" && len(args) == 2:
-		f, err := newFilters(options{only: *only, pattern: *pattern, since: *since, until: *until, match: *match,
+		f, err := newFilters(options{only: *only, pattern: *pattern, since: *since, until: *until, match: *match, tags: *tags,
 			minViews: *minViews, minDuration: *minDur, maxDuration: *maxDur, minSize: *minSize, maxSize: *maxSize, order: *order})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)

@@ -59,7 +59,7 @@ func TestSortFound(t *testing.T) {
 		"newest": "2 3 1", "oldest": "1 3 2", "views": "3 1 2", "reactions": "2 3 1", "forwards": "3 2 1",
 	} {
 		l := list()
-		sortFound(l, order)
+		sortFound(l, filters{sort: order})
 		var got []string
 		for _, x := range l {
 			got = append(got, strconv.Itoa(x.p.id))
@@ -109,5 +109,55 @@ func TestClock(t *testing.T) {
 		if got := clock(sec); got != want {
 			t.Errorf("clock(%d) = %q, want %q", sec, got, want)
 		}
+	}
+}
+
+func TestQueries(t *testing.T) {
+	tags := map[string]bool{"howto": true, "recipes": true}
+	for _, c := range []struct {
+		words []string
+		tags  map[string]bool
+		want  string
+	}{
+		{nil, nil, ""},
+		{[]string{"cake"}, nil, "cake"},
+		{nil, tags, "#howto|#recipes"},   // tags go to Telegram when there are no words
+		{[]string{"cake"}, tags, "cake"}, // words win; tags are checked locally
+	} {
+		if got := strings.Join(queries(c.words, c.tags), "|"); got != c.want {
+			t.Errorf("queries(%v, %v) = %q, want %q", c.words, c.tags, got, c.want)
+		}
+	}
+}
+
+func TestSortFoundByTag(t *testing.T) {
+	list := []found{
+		{p: post{id: 1, date: 100, text: "#zeta"}},
+		{p: post{id: 2, date: 300}},
+		{p: post{id: 3, date: 200, text: "#alpha"}},
+		{p: post{id: 4, date: 400, text: "#alpha again"}},
+	}
+	sortFound(list, filters{sort: "tag"})
+	var got []string
+	for _, x := range list {
+		got = append(got, strconv.Itoa(x.p.id))
+	}
+	if g := strings.Join(got, " "); g != "4 3 1 2" { // alpha newest first, then zeta, untagged last
+		t.Errorf("tag sort = %q", g)
+	}
+}
+
+func TestSortFoundByChosenTag(t *testing.T) {
+	list := []found{
+		{p: post{id: 1, date: 100, text: "#alpha #mid"}},
+		{p: post{id: 2, date: 200, text: "#zulu"}},
+	}
+	sortFound(list, filters{sort: "tag", tags: map[string]bool{"mid": true, "zulu": true}})
+	if list[0].p.id != 1 || list[1].p.id != 2 {
+		t.Errorf("want 1 under #mid before 2 under #zulu, got %d %d", list[0].p.id, list[1].p.id)
+	}
+	sortFound(list, filters{sort: "tag", tags: map[string]bool{"zulu": true, "zz": true}})
+	if list[0].p.id != 2 {
+		t.Errorf("post 1 has no chosen tag and should sort last, got %d first", list[0].p.id)
 	}
 }

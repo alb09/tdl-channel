@@ -23,6 +23,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Clone filters: `--only` post types, `--pattern` for runs of consecutive
   posts (such as a thumbnail photo followed by a video with a description),
   `--since`/`--until`, `--match` and `--min-views`.
+- `--tag` keeps posts with any of the given hashtags, and `--sort tag`
+  groups them by tag, for clone and find.
 - `--min-duration`/`--max-duration` and `--min-size`/`--max-size` for clone
   and find; find shows each result's size and length.
 - Post types by content as well as by Telegram's kind: `music`, `audio`,

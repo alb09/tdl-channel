@@ -36,42 +36,43 @@ func (r found) link() string {
 // all channels you are in. Telegram does the text, date and media-type
 // filtering on its servers; each result is then checked against the exact types.
 func find(ctx context.Context, api *tg.Client, words []string, in []string, f filters, limit int) error {
-	q := strings.Join(words, " ")
 	keep := func(p post) bool {
-		if !f.inRange(p.date) || !f.wanted(unit{p}) || !f.fits(p) || p.views < f.minViews {
+		if !f.inRange(p.date) || !f.wanted(unit{p}) || !f.fits(p) || p.views < f.minViews || !f.hasTag(p.text) {
 			return false
 		}
 		return f.match == nil || f.match.MatchString(p.text+"\n"+p.name)
 	}
 	r := &results{seen: map[[2]int64]bool{}}
 
-	var err error
-	switch {
-	case len(in) == 0 && q != "":
-		err = findGlobal(ctx, api, q, f, limit, keep, r)
-		if tgerr.Is(err, "SEARCH_QUERY_EMPTY", "QUERY_EMPTY") {
+	var chans []*tg.Channel
+	for _, ref := range in {
+		ch, err := resolveChannel(ctx, api, ref)
+		if err != nil {
+			return err
+		}
+		chans = append(chans, ch)
+	}
+	for _, q := range queries(words, f.tags) {
+		var err error
+		switch {
+		case len(in) > 0:
+			err = findIn(ctx, api, chans, q, f, limit, keep, r)
+		case q != "":
+			err = findGlobal(ctx, api, q, f, limit, keep, r)
+			if tgerr.Is(err, "SEARCH_QUERY_EMPTY", "QUERY_EMPTY") {
+				err = findInMine(ctx, api, q, f, limit, keep, r)
+			}
+		default:
+			// global search needs words; without them search channel by channel
 			err = findInMine(ctx, api, q, f, limit, keep, r)
 		}
-	case len(in) == 0:
-		// global search needs words; without them search channel by channel
-		err = findInMine(ctx, api, q, f, limit, keep, r)
-	default:
-		var chans []*tg.Channel
-		for _, ref := range in {
-			ch, rerr := resolveChannel(ctx, api, ref)
-			if rerr != nil {
-				return rerr
-			}
-			chans = append(chans, ch)
+		if err != nil {
+			return err
 		}
-		err = findIn(ctx, api, chans, q, f, limit, keep, r)
-	}
-	if err != nil {
-		return err
 	}
 
 	list := r.list
-	sortFound(list, f.sort)
+	sortFound(list, f)
 	if len(list) == 0 {
 		logf("nothing found")
 		return nil
@@ -91,6 +92,20 @@ func find(ctx context.Context, api *tg.Client, words []string, in []string, f fi
 	}
 	fmt.Println("download one with: tdl dl -u LINK")
 	return nil
+}
+
+// queries are the texts to ask Telegram for: the words, or without words
+// one "#tag" per --tag, so Telegram finds tagged posts on its side.
+func queries(words []string, tags map[string]bool) []string {
+	if q := strings.Join(words, " "); q != "" || len(tags) == 0 {
+		return []string{q}
+	}
+	var out []string
+	for t := range tags {
+		out = append(out, "#"+t)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // results collects matches from parallel searches, once each.
@@ -268,7 +283,8 @@ func (f filters) dateRange() (minDate, maxDate int) {
 	return minDate, maxDate
 }
 
-func sortFound(list []found, order string) {
+func sortFound(list []found, f filters) {
+	order := f.sort
 	key := func(x found) int64 {
 		switch order {
 		case "views":
@@ -284,7 +300,11 @@ func sortFound(list []found, order string) {
 		}
 	}
 	sort.SliceStable(list, func(i, j int) bool {
-		if a, b := key(list[i]), key(list[j]); a != b {
+		if order == "tag" {
+			if a, b := f.sortTag(list[i].p.text), f.sortTag(list[j].p.text); a != b {
+				return a < b
+			}
+		} else if a, b := key(list[i]), key(list[j]); a != b {
 			return a > b
 		}
 		return list[i].p.date > list[j].p.date
