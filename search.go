@@ -67,14 +67,14 @@ func search(ctx context.Context, api *tg.Client, words []string, global bool) er
 		shown[i].subs = subscribers(ctx, api, shown[i].ch)
 	}
 
-	fmt.Printf("%3s  %-14s %7s  %-7s  %-24s %s\n", "#", "ID", "SUBS", "YOU", "USERNAME", "TITLE")
+	fmt.Printf("%3s  %-14s %7s  %-7s  %-33s %s\n", "#", "ID", "SUBS", "YOU", "USERNAME", "TITLE")
 	for i, h := range shown {
 		title := h.ch.Title
 		if h.ch.Noforwards {
 			title += "  (protected, cannot be cloned)"
 		}
 		fmt.Printf("%3d  %-14d %7s  %-7s  %s %s\n",
-			i+1, h.ch.ID, humanCount(h.subs), role(h), pad(username(h.ch), 24), clean(title))
+			i+1, h.ch.ID, humanCount(h.subs), role(h), pad(username(h.ch), 33), clean(title)) // usernames have at most 32 characters
 	}
 	if more := len(hits) - len(shown); more > 0 {
 		fmt.Printf("     ... and %d more; add words to narrow it down\n", more)

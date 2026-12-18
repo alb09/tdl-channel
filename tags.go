@@ -74,7 +74,7 @@ func listTags(ctx context.Context, api *tg.Client, in []string, f filters, limit
 	c := &tagCounter{stats: map[string]*tagStat{}}
 	minDate, maxDate := f.dateRange()
 	logf("channels: %d, reading up to %d posts in each…", len(chans), depth)
-	var capped atomic.Int32
+	var capped, done atomic.Int32
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(findParallel)
@@ -103,6 +103,9 @@ func listTags(ctx context.Context, api *tg.Client, in []string, f filters, limit
 			}
 			if err := iter.Err(); err != nil {
 				logf("skipped %q: %v", ch.Title, err)
+			}
+			if n := done.Add(1); n%25 == 0 && int(n) < len(chans) {
+				logf("%d of %d channels read…", n, len(chans))
 			}
 			return nil
 		})
