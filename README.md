@@ -1,16 +1,24 @@
 # tdl channel
 
-Tools for Telegram channels, built on your existing tdl login:
+**A channel toolkit for [tdl](https://github.com/iyear/tdl).** Find your
+channels, search their posts and files, explore their hashtags and clone
+whole channels, all from the terminal and with the tdl login you already
+have.
 
-- `tdl channel search` finds a channel by name among the channels you are in
-  (or, with `--global`, also in Telegram's public directory) and shows its ID.
-- `tdl channel find` searches messages and files across the channels you
-  are in, by text, type, file extension, tag and date, optionally with the
-  messages around each result.
-- `tdl channel tags` lists the hashtags your channels use.
-- `tdl channel clone` copies a channel into a new private channel you own:
-  same title, description and photo, all posts oldest first, without
-  "Forwarded from" headers.
+```bash
+tdl channel search berlin                             # which channel was it again?
+tdl channel find --only music --since 2026-01-01      # every song posted this year
+tdl channel find --tag live --context 2               # tagged posts and what surrounds them
+tdl channel tags --in @music_archive                  # which tags does a channel use?
+tdl channel clone --only video @music_archive         # copy only the videos
+```
+
+| Command | What it does |
+|---|---|
+| `search` | Finds a channel by name among the channels you are in (or, with `--global`, Telegram's public directory too) and shows its ID. |
+| `find` | Searches messages and files across your channels by text, type, extension, tag, date, length and size, optionally with the messages around each result. |
+| `tags` | Lists the hashtags your channels use, with counts and last use. |
+| `clone` | Copies a channel into a new private channel you own: same title, description and photo, posts oldest first, without "Forwarded from" headers. |
 
 ## Install
 
@@ -18,7 +26,7 @@ Requires [tdl](https://github.com/iyear/tdl) with a working login (`tdl login`).
 
 ```bash
 tdl extension install alb09/tdl-channel
-tdl extension upgrade channel   # later, to update
+tdl extension upgrade           # later, to update
 ```
 
 ## Search
