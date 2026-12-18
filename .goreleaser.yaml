@@ -1,0 +1,31 @@
+version: 2
+
+project_name: tdl-channel
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    mod_timestamp: '{{ .CommitTimestamp }}'
+    goos: [linux, windows, darwin, freebsd]
+    goarch: ['386', amd64, arm, arm64]
+    goarm: ['5', '6', '7']
+
+# tdl extension install picks the asset whose name ends in <goos>-<goarch>[v<arm>][.exe]
+archives:
+  - formats: [binary]
+    name_template: '{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}'
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+  sort: asc
+
+# not a draft: tdl installs from the latest published release
+release:
+  draft: false
